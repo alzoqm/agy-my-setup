@@ -36,14 +36,14 @@
     }
     .topbar-inputs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
     .topbar-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .workspace { display: grid; grid-template-columns: 210px 1fr; gap: 8px; min-height: 430px; }
+    .workspace { display: grid; grid-template-columns: 205px 1fr; gap: 8px; min-height: 500px; }
     @media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } }
     .sidebar { display: flex; flex-direction: column; gap: 8px; }
     .panel {
       background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
     }
     .sec-title { font-size: 11px; font-weight: 700; color: var(--text-dim); margin-bottom: 6px; }
-    .list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+    .list { display: flex; flex-direction: column; gap: 4px; max-height: 185px; overflow-y: auto; }
     .list-btn {
       text-align: left; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border);
       background: var(--bg); width: 100%;
@@ -54,21 +54,40 @@
       background: var(--bg); width: 100%;
     }
     .palette-btn:hover { border-color: var(--accent); }
-    .main-col { display: flex; flex-direction: column; gap: 8px; }
+    .main-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+    .canvas-toolbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 5px 8px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px;
+    }
+    .tb-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .tb-btn { padding: 3px 7px; font-size: 11px; border-radius: 5px; background: var(--bg); }
+    .tb-btn:hover { border-color: var(--accent); }
+    .tb-label { font-size: 10px; color: var(--text-dim); }
+    .tb-val { font-size: 11px; font-weight: 600; min-width: 38px; text-align: center; }
+
     .canvas-wrap {
-      position: relative; height: 340px; overflow: auto;
+      position: relative; height: clamp(380px, 56vh, 680px); overflow: auto;
       background-color: var(--bg-card);
       background-image: radial-gradient(var(--border) 1px, transparent 1px);
       background-size: 16px 16px;
       border: 1px solid var(--border); border-radius: 8px;
+      cursor: grab;
     }
-    .canvas-inner { position: relative; width: 920px; height: 520px; }
-    svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    svg.edges path { pointer-events: stroke; cursor: pointer; }
+    .canvas-wrap.panning { cursor: grabbing; }
+    .canvas-sizer { position: relative; }
+    .canvas-inner { position: relative; transform-origin: 0 0; }
+    svg.edges {
+      position: absolute; left: 0; top: 0; overflow: visible;
+      pointer-events: none;
+    }
+    svg.edges path.edge-hit { pointer-events: stroke; cursor: pointer; }
+    svg.edges path.edge-line { pointer-events: none; }
     .node {
-      position: absolute; width: 178px; padding: 7px 8px; border-radius: 8px;
+      position: absolute; min-width: 120px; min-height: 58px; padding: 7px 9px; border-radius: 8px;
       background: var(--bg); border: 1.5px solid var(--border);
       user-select: none; cursor: grab; box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+      display: flex; flex-direction: column; justify-content: space-between;
     }
     .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(96,165,250,0.25); }
     .node.connecting-src { border-color: var(--warn); }
@@ -83,6 +102,13 @@
     }
     .node-title { font-weight: 600; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .node-sub { font-size: 10px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .resize-handle {
+      position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px;
+      cursor: nwse-resize; opacity: 0.55; display: flex; align-items: flex-end; justify-content: flex-end;
+      font-size: 9px; color: var(--text-dim); line-height: 1;
+    }
+    .node:hover .resize-handle, .node.selected .resize-handle { opacity: 1; color: var(--accent); }
+
     .inspector { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; align-items: start; }
     @media (max-width: 720px) { .inspector { grid-template-columns: 1fr; } }
     .status-msg { font-size: 11px; color: var(--ok); }
@@ -104,9 +130,9 @@
     </div>
   </div>
 
-  <div id="banner" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">
+  <div id="banner" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
     <span id="statusText" class="status-msg">블록을 추가하고 '연결' 버튼으로 화살표를 이어 플로우를 구성하세요.</span>
-    <span class="mono" style="font-size:10px;color:var(--text-dim);">화살표 클릭 시 연결 삭제</span>
+    <span class="mono" style="font-size:10px;color:var(--text-dim);">화살표 클릭 삭제 · Ctrl/Cmd+휠 줌 · 빈 배경 드래그 이동 · 블록 우하단 ↘ 크기 조절</span>
   </div>
 
   <div class="workspace">
@@ -117,21 +143,40 @@
       </div>
       <div class="panel">
         <div class="sec-title">에이전트 블록 추가 (+)</div>
-        <div class="list" id="palette" style="max-height:220px;"></div>
+        <div class="list" id="palette" style="max-height:240px;"></div>
       </div>
     </div>
 
     <div class="main-col">
-      <div class="canvas-wrap">
-        <div class="canvas-inner" id="canvas">
-          <svg class="edges" id="edgeSvg">
-            <defs>
-              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"></path>
-              </marker>
-            </defs>
-          </svg>
-          <div id="nodesLayer"></div>
+      <div class="canvas-toolbar">
+        <div class="tb-group">
+          <span class="tb-label">줌</span>
+          <button class="tb-btn" id="zoomOutBtn" title="축소">－</button>
+          <span class="tb-val mono" id="zoomVal">100%</span>
+          <button class="tb-btn" id="zoomInBtn" title="확대">＋</button>
+          <button class="tb-btn" id="zoomResetBtn" title="100%로 초기화">100%</button>
+          <button class="tb-btn" id="fitBtn" title="모든 블록이 보이도록 맞춤">전체 맞춤</button>
+        </div>
+        <div class="tb-group">
+          <span class="tb-label">기본 블록 너비</span>
+          <input id="blockWidthRange" type="range" min="130" max="280" step="10" value="180" style="width:90px;padding:0;" />
+          <span class="tb-val mono" id="blockWidthVal">180px</span>
+          <button class="tb-btn" id="applySizeAllBtn" title="모든 블록 너비를 현재 슬라이더 값으로 통일">전체 적용</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <div class="canvas-sizer" id="canvasSizer">
+          <div class="canvas-inner" id="canvas">
+            <svg class="edges" id="edgeSvg">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"></path>
+                </marker>
+              </defs>
+            </svg>
+            <div id="nodesLayer"></div>
+          </div>
         </div>
       </div>
 
@@ -149,6 +194,12 @@
     let selectedNodeId = null;
     let connectFromId = null;
     let dragState = null;
+    let resizeState = null;
+    let panState = null;
+
+    let zoom = 1.0;
+    let defaultNodeW = 180;
+    const DEFAULT_NODE_H = 68;
 
     function postRpc(method, params) {
       const id = rpcId++;
@@ -172,6 +223,81 @@
       const el = document.getElementById("statusText");
       el.textContent = msg;
       el.className = isWarn ? "warn-msg" : "status-msg";
+    }
+
+    function getNodeW(n) {
+      return Math.max(120, Number(n?.w) || defaultNodeW);
+    }
+
+    function getNodeH(n) {
+      return Math.max(58, Number(n?.h) || DEFAULT_NODE_H);
+    }
+
+    function setZoom(nextZoom, focalClientX = null, focalClientY = null) {
+      const wrap = document.getElementById("canvasWrap");
+      const clamped = Math.min(2.0, Math.max(0.3, Math.round(nextZoom * 100) / 100));
+      if (clamped === zoom) return;
+
+      const rect = wrap.getBoundingClientRect();
+      const px = focalClientX != null ? (focalClientX - rect.left) : wrap.clientWidth / 2;
+      const py = focalClientY != null ? (focalClientY - rect.top) : wrap.clientHeight / 2;
+      const worldX = (wrap.scrollLeft + px) / zoom;
+      const worldY = (wrap.scrollTop + py) / zoom;
+
+      zoom = clamped;
+      document.getElementById("zoomVal").textContent = `${Math.round(zoom * 100)}%`;
+      updateCanvasDimensions();
+
+      wrap.scrollLeft = Math.max(0, worldX * zoom - px);
+      wrap.scrollTop = Math.max(0, worldY * zoom - py);
+    }
+
+    function fitView() {
+      const nodes = cur.nodes || [];
+      if (!nodes.length) { setZoom(1.0); return; }
+      const wrap = document.getElementById("canvasWrap");
+      let minX = Infinity, minY = Infinity, maxX = 0, maxY = 0;
+      nodes.forEach(n => {
+        const x = n.x || 0, y = n.y || 0;
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + getNodeW(n));
+        maxY = Math.max(maxY, y + getNodeH(n));
+      });
+      const contentW = Math.max(200, maxX - minX + 80);
+      const contentH = Math.max(150, maxY - minY + 80);
+      const next = Math.min(1.2, Math.max(0.3, Math.min(wrap.clientWidth / contentW, wrap.clientHeight / contentH)));
+      zoom = Math.round(next * 100) / 100;
+      document.getElementById("zoomVal").textContent = `${Math.round(zoom * 100)}%`;
+      updateCanvasDimensions();
+      wrap.scrollLeft = Math.max(0, (minX - 40) * zoom);
+      wrap.scrollTop = Math.max(0, (minY - 40) * zoom);
+    }
+
+    function computeCanvasBounds() {
+      let maxX = 1400, maxY = 820;
+      (cur.nodes || []).forEach(n => {
+        maxX = Math.max(maxX, (n.x || 0) + getNodeW(n) + 260);
+        maxY = Math.max(maxY, (n.y || 0) + getNodeH(n) + 200);
+      });
+      return { width: Math.ceil(maxX), height: Math.ceil(maxY) };
+    }
+
+    function updateCanvasDimensions() {
+      const { width, height } = computeCanvasBounds();
+      const sizer = document.getElementById("canvasSizer");
+      const canvas = document.getElementById("canvas");
+      const svg = document.getElementById("edgeSvg");
+      sizer.style.width = `${Math.ceil(width * zoom)}px`;
+      sizer.style.height = `${Math.ceil(height * zoom)}px`;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      canvas.style.transform = `scale(${zoom})`;
+      svg.setAttribute("width", String(width));
+      svg.setAttribute("height", String(height));
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.style.width = `${width}px`;
+      svg.style.height = `${height}px`;
     }
 
     function computeStages() {
@@ -241,7 +367,10 @@
         const meta = catalog.find(x => x.id === b.dataset.agent);
         if (!meta) return;
         const nid = "n" + Math.random().toString(36).slice(2, 6);
-        const offset = (cur.nodes.length % 5) * 35;
+        const wrap = document.getElementById("canvasWrap");
+        const baseX = Math.round((wrap.scrollLeft + 60) / zoom);
+        const baseY = Math.round((wrap.scrollTop + 40) / zoom);
+        const offset = (cur.nodes.length % 5) * 28;
         cur.nodes.push({
           id: nid,
           agent: meta.id,
@@ -249,8 +378,10 @@
           effort: meta.effort || "medium",
           prompt: `${meta.role} 역할을 수행하라.`,
           isolatedWorktree: meta.id === "claude-sonnet" || meta.id === "claude-opus",
-          x: 50 + offset * 2,
-          y: 40 + offset,
+          x: baseX + offset * 2,
+          y: baseY + offset,
+          w: defaultNodeW,
+          h: DEFAULT_NODE_H,
         });
         selectedNodeId = nid;
         renderCanvas();
@@ -259,6 +390,7 @@
     }
 
     function renderCanvas() {
+      updateCanvasDimensions();
       const { stepMap, hasCycle } = computeStages();
       if (hasCycle) setStatus("경고: 순환 참조(Cycle)가 있습니다. 화살표 방향을 확인하세요.", true);
 
@@ -268,16 +400,25 @@
         const a = cur.nodes.find(n => n.id === e.from);
         const b = cur.nodes.find(n => n.id === e.to);
         if (!a || !b) return "";
-        const x1 = (a.x || 0) + 178, y1 = (a.y || 0) + 34;
-        const x2 = (b.x || 0), y2 = (b.y || 0) + 34;
+        const x1 = (a.x || 0) + getNodeW(a);
+        const y1 = (a.y || 0) + getNodeH(a) / 2;
+        const x2 = (b.x || 0);
+        const y2 = (b.y || 0) + getNodeH(b) / 2;
         const dx = Math.max(45, Math.abs(x2 - x1) * 0.5);
         const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-        return `<path data-eid="${esc(e.id)}" d="${d}" stroke="#60a5fa" stroke-width="2" fill="none" marker-end="url(#arrow)"></path>`;
+        return `
+          <g>
+            <path class="edge-hit" data-eid="${esc(e.id)}" d="${d}" stroke="transparent" stroke-width="12" fill="none"></path>
+            <path class="edge-line" d="${d}" stroke="#60a5fa" stroke-width="2" fill="none" marker-end="url(#arrow)"></path>
+          </g>
+        `;
       }).join("");
       svg.innerHTML = defs + paths;
-      svg.querySelectorAll("path[data-eid]").forEach(p => {
-        p.addEventListener("click", () => {
+      svg.querySelectorAll("path.edge-hit[data-eid]").forEach(p => {
+        p.addEventListener("click", ev => {
+          ev.stopPropagation();
           cur.edges = cur.edges.filter(e => e.id !== p.dataset.eid);
+          setStatus("연결 화살표를 삭제했습니다.");
           renderCanvas();
         });
       });
@@ -286,15 +427,18 @@
       layer.innerHTML = (cur.nodes || []).map(n => {
         const meta = catalog.find(x => x.id === n.agent) || {};
         const step = stepMap[n.id] ? `Step ${stepMap[n.id]}` : "Cycle";
+        const w = getNodeW(n);
+        const h = getNodeH(n);
         return `
           <div class="node ${n.id === selectedNodeId ? "selected" : ""} ${n.id === connectFromId ? "connecting-src" : ""}"
-               data-nid="${esc(n.id)}" style="left:${n.x || 40}px;top:${n.y || 40}px;">
+               data-nid="${esc(n.id)}" style="left:${n.x || 40}px;top:${n.y || 40}px;width:${w}px;min-height:${h}px;">
             <div class="node-head">
               <span class="step-badge">${step}</span>
               <button class="conn-btn" data-conn="${esc(n.id)}">${connectFromId === n.id ? "취소" : "연결 →"}</button>
             </div>
             <div class="node-title">${esc(n.label || meta.label || n.agent)}</div>
             <div class="node-sub">${esc(meta.harness || "")} · ${esc(meta.model || "")} · ${esc(n.effort || meta.effort || "medium")}${n.isolatedWorktree ? " · wt" : ""}</div>
+            <div class="resize-handle" data-resize="${esc(n.id)}" title="드래그하여 블록 크기 조절">↘</div>
           </div>
         `;
       }).join("");
@@ -315,8 +459,21 @@
         });
       });
 
+      layer.querySelectorAll(".resize-handle").forEach(rh => {
+        rh.addEventListener("mousedown", ev => {
+          ev.stopPropagation();
+          const nid = rh.dataset.resize;
+          const node = cur.nodes.find(n => n.id === nid);
+          if (!node) return;
+          selectedNodeId = nid;
+          resizeState = { nid, startX: ev.clientX, startY: ev.clientY, origW: getNodeW(node), origH: getNodeH(node) };
+          renderInspector();
+        });
+      });
+
       layer.querySelectorAll(".node").forEach(el => {
         el.addEventListener("mousedown", ev => {
+          ev.stopPropagation();
           const nid = el.dataset.nid;
           if (connectFromId && connectFromId !== nid) {
             const exists = cur.edges.some(e => e.from === connectFromId && e.to === nid);
@@ -343,7 +500,7 @@
       const panel = document.getElementById("inspectorPanel");
       const n = cur.nodes.find(x => x.id === selectedNodeId);
       if (!n) {
-        panel.innerHTML = `<div style="color:var(--text-dim);">캔버스에서 블록을 클릭하면 역할 라벨과 작업 지시 프롬프트를 편집할 수 있습니다.</div>`;
+        panel.innerHTML = `<div style="color:var(--text-dim);">캔버스에서 블록을 클릭하면 역할 라벨, 크기, 작업 지시 프롬프트를 편집할 수 있습니다.</div>`;
         return;
       }
       const curEff = n.effort || (catalog.find(x => x.id === n.agent)?.effort) || "medium";
@@ -359,6 +516,12 @@
               <span style="font-size:11px;color:var(--text-dim);">Effort</span>
               <select id="nodeEffort" style="flex:1;">${effOpts}</select>
             </div>
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+              <span style="font-size:11px;color:var(--text-dim);">크기</span>
+              <input id="nodeWInput" type="number" min="120" max="420" step="10" value="${getNodeW(n)}" style="width:62px;" title="너비(px)" />
+              <span style="color:var(--text-dim);">×</span>
+              <input id="nodeHInput" type="number" min="58" max="260" step="6" value="${getNodeH(n)}" style="width:58px;" title="높이(px)" />
+            </div>
             <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-dim);cursor:pointer;">
               <input id="nodeWt" type="checkbox" ${n.isolatedWorktree ? "checked" : ""} />
               격리 Git Worktree 사용
@@ -366,7 +529,7 @@
           </div>
           <div>
             <div class="sec-title">에이전트 작업 지시 템플릿 (Prompt)</div>
-            <textarea id="nodePrompt" rows="3" style="width:100%;resize:vertical;">${esc(n.prompt || "")}</textarea>
+            <textarea id="nodePrompt" rows="4" style="width:100%;resize:vertical;">${esc(n.prompt || "")}</textarea>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
             <button id="delNodeBtn" class="danger">블록 삭제</button>
@@ -375,6 +538,8 @@
       `;
       document.getElementById("nodeLabel").addEventListener("input", e => { n.label = e.target.value; renderCanvas(); });
       document.getElementById("nodeEffort").addEventListener("change", e => { n.effort = e.target.value; renderCanvas(); });
+      document.getElementById("nodeWInput").addEventListener("change", e => { n.w = Math.max(120, Number(e.target.value) || defaultNodeW); renderCanvas(); });
+      document.getElementById("nodeHInput").addEventListener("change", e => { n.h = Math.max(58, Number(e.target.value) || DEFAULT_NODE_H); renderCanvas(); });
       document.getElementById("nodeWt").addEventListener("change", e => { n.isolatedWorktree = e.target.checked; renderCanvas(); });
       document.getElementById("nodePrompt").addEventListener("input", e => { n.prompt = e.target.value; });
       document.getElementById("delNodeBtn").addEventListener("click", () => {
@@ -392,15 +557,76 @@
       renderInspector();
     }
 
-    window.addEventListener("mousemove", ev => {
-      if (!dragState) return;
-      const n = cur.nodes.find(x => x.id === dragState.nid);
-      if (!n) return;
-      n.x = Math.max(10, dragState.origX + (ev.clientX - dragState.startX));
-      n.y = Math.max(10, dragState.origY + (ev.clientY - dragState.startY));
-      renderCanvas();
+    // Zoom & Block Size Toolbar Controls
+    document.getElementById("zoomInBtn").addEventListener("click", () => setZoom(zoom + 0.15));
+    document.getElementById("zoomOutBtn").addEventListener("click", () => setZoom(zoom - 0.15));
+    document.getElementById("zoomResetBtn").addEventListener("click", () => setZoom(1.0));
+    document.getElementById("fitBtn").addEventListener("click", fitView);
+
+    const widthRange = document.getElementById("blockWidthRange");
+    const widthVal = document.getElementById("blockWidthVal");
+    widthRange.addEventListener("input", () => {
+      defaultNodeW = Number(widthRange.value) || 180;
+      widthVal.textContent = `${defaultNodeW}px`;
     });
-    window.addEventListener("mouseup", () => { dragState = null; });
+    document.getElementById("applySizeAllBtn").addEventListener("click", () => {
+      (cur.nodes || []).forEach(n => { n.w = defaultNodeW; });
+      renderCanvas();
+      renderInspector();
+      setStatus(`모든 블록 너비를 ${defaultNodeW}px로 적용했습니다.`);
+    });
+
+    const canvasWrap = document.getElementById("canvasWrap");
+    canvasWrap.addEventListener("wheel", ev => {
+      if (ev.ctrlKey || ev.metaKey) {
+        ev.preventDefault();
+        const factor = ev.deltaY < 0 ? 0.1 : -0.1;
+        setZoom(zoom + factor, ev.clientX, ev.clientY);
+      }
+    }, { passive: false });
+
+    canvasWrap.addEventListener("mousedown", ev => {
+      if (ev.target.closest(".node") || ev.target.closest("path.edge-hit")) return;
+      panState = {
+        startX: ev.clientX,
+        startY: ev.clientY,
+        scrollLeft: canvasWrap.scrollLeft,
+        scrollTop: canvasWrap.scrollTop,
+      };
+      canvasWrap.classList.add("panning");
+    });
+
+    window.addEventListener("mousemove", ev => {
+      if (dragState) {
+        const n = cur.nodes.find(x => x.id === dragState.nid);
+        if (!n) return;
+        n.x = Math.max(10, Math.round(dragState.origX + (ev.clientX - dragState.startX) / zoom));
+        n.y = Math.max(10, Math.round(dragState.origY + (ev.clientY - dragState.startY) / zoom));
+        renderCanvas();
+        return;
+      }
+      if (resizeState) {
+        const n = cur.nodes.find(x => x.id === resizeState.nid);
+        if (!n) return;
+        n.w = Math.max(120, Math.min(420, Math.round(resizeState.origW + (ev.clientX - resizeState.startX) / zoom)));
+        n.h = Math.max(58, Math.min(260, Math.round(resizeState.origH + (ev.clientY - resizeState.startY) / zoom)));
+        renderCanvas();
+        return;
+      }
+      if (panState) {
+        canvasWrap.scrollLeft = panState.scrollLeft - (ev.clientX - panState.startX);
+        canvasWrap.scrollTop = panState.scrollTop - (ev.clientY - panState.startY);
+      }
+    });
+    window.addEventListener("mouseup", () => {
+      if (resizeState) renderInspector();
+      dragState = null;
+      resizeState = null;
+      if (panState) {
+        panState = null;
+        canvasWrap.classList.remove("panning");
+      }
+    });
 
     document.getElementById("newBtn").addEventListener("click", () => {
       loadFlow({ name: "", description: "", nodes: [], edges: [] });
