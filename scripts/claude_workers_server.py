@@ -492,9 +492,47 @@ def call_tool(name, a):
     raise ValueError(f"unknown tool: {name}")
 
 
+OUT_LOCK = threading.Lock()
+
+
 def send(msg):
-    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    data = json.dumps(msg, ensure_ascii=False) + "\n"
+    with OUT_LOCK:
+        sys.stdout.write(data)
+        sys.stdout.flush()
+
+
+def handle_req(req):
+    mid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
+    if mid is None:
+        return
+    try:
+        if method == "initialize":
+            res = {
+                "protocolVersion": params.get("protocolVersion", "2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": SERVER,
+                "instructions": (
+                    "Claude Code subagent bridge. claude_start(wait=false) in parallel -> claude_poll(waitMs) -> claude_result; "
+                    "follow-ups via claude_send(sessionId) preserve context."
+                ),
+            }
+        elif method == "tools/list":
+            res = {"tools": TOOLS}
+        elif method == "tools/call":
+            try:
+                out = call_tool(params["name"], params.get("arguments") or {})
+                res = {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=1)}]}
+            except Exception as e:
+                res = {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}
+        elif method == "ping":
+            res = {}
+        else:
+            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+            return
+        send({"jsonrpc": "2.0", "id": mid, "result": res})
+    except Exception as e:
+        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": repr(e)}})
 
 
 def main():
@@ -506,36 +544,10 @@ def main():
             req = json.loads(line)
         except Exception:
             continue
-        mid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
-        if mid is None:
-            continue
-        try:
-            if method == "initialize":
-                res = {
-                    "protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                    "capabilities": {"tools": {}},
-                    "serverInfo": SERVER,
-                    "instructions": (
-                        "Claude Code subagent bridge. claude_start -> claude_poll(waitMs) -> claude_result; "
-                        "follow-ups via claude_send(sessionId) preserve context."
-                    ),
-                }
-            elif method == "tools/list":
-                res = {"tools": TOOLS}
-            elif method == "tools/call":
-                try:
-                    out = call_tool(params["name"], params.get("arguments") or {})
-                    res = {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, indent=1)}]}
-                except Exception as e:
-                    res = {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}
-            elif method == "ping":
-                res = {}
-            else:
-                send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}})
-                continue
-            send({"jsonrpc": "2.0", "id": mid, "result": res})
-        except Exception as e:
-            send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": repr(e)}})
+        if req.get("method") == "tools/call":
+            threading.Thread(target=handle_req, args=(req,), daemon=True).start()
+        else:
+            handle_req(req)
 
 
 if __name__ == "__main__":

@@ -362,6 +362,7 @@ def main() -> int:
             "## Agent Flow Templates (`agent-flow`)\n"
             "- When the user mentions a saved flow template name in chat (e.g., `\"구현-크로스리뷰 플로우로 진행해줘\"`), call `get_agent_flow(name)` (or `list_agent_flows` to match) on `agent-flow`, then execute the returned `stages` in topological order using the specified `harness`, `model`, `effort`, `isolatedWorktree`, and `prompt`, passing prior stage outputs/diffs to downstream nodes.\n"
             "- **CRITICAL for `harness: \"antigravity\"` nodes (e.g., `agy-neon`)**: Do **NOT** execute `antigravity` flow nodes directly as the main orchestrator. Always spawn a dedicated subagent per node via `invoke_subagent(TypeName=\"self\", Role=<node label>, Prompt=<node prompt + upstream context>)` (launching multiple `invoke_subagent` calls in parallel when a stage has multiple `antigravity` nodes), and wait for their results before starting downstream stages.\n"
+            "- **CRITICAL for parallel stage execution**: When a stage has multiple nodes, launch **all** nodes in that stage in a **single parallel turn** (`claude_start` / `codex_start` with `wait=false` + `invoke_subagent` together), then wait on external jobs with `claude_poll(jobIds=[...], waitMs=...)` / `codex_poll(jobIds=[...], waitMs=...)`. Never serialize parallel nodes one by one with `wait=true`.\n"
         )
 
         subagent_skill = (
@@ -378,6 +379,7 @@ def main() -> int:
             "## Named Agent Flow Templates (`agent-flow`)\n"
             "- When the user references a named flow template, fetch it with `get_agent_flow(name)` (or `list_agent_flows`), and orchestrate each stage in `stages` sequentially while running nodes within the same stage in parallel, forwarding prior stage summaries/diffs to dependent nodes.\n"
             "- For any node with `harness: \"antigravity\"` (such as `agy-neon`), **never** execute it directly in the orchestrator turn; always spawn an independent subagent via `invoke_subagent(TypeName=\"self\", Role=<node label>, Prompt=<node prompt + context>)` in parallel for each node in that stage.\n"
+            "- **Parallel launch rule**: Within any stage that has multiple nodes, issue all `claude_start(..., wait=false)`, `codex_start(..., wait=false)`, and `invoke_subagent(...)` calls in the **same turn**, then wait together via `claude_poll(jobIds=[...], waitMs=...)` / `codex_poll(jobIds=[...], waitMs=...)` before advancing to the next stage.\n"
         )
 
     rules_parts = []
