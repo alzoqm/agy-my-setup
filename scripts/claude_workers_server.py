@@ -14,6 +14,8 @@ import threading
 import time
 import uuid
 
+import agent_registry
+
 SERVER = {"name": "ext-claude", "version": "1.1.0"}
 DEFAULT_MODEL = os.environ.get("CLAUDE_WORKER_MODEL") or None
 DEFAULT_EFFORT = os.environ.get("CLAUDE_WORKER_EFFORT") or None
@@ -65,8 +67,8 @@ def diff_snap(a, b):
 
 
 class Job:
-    def __init__(self, cwd, prompt, permission_mode, model, effort, disable_mcps, session_id=None):
-        self.id = uuid.uuid4().hex[:12]
+    def __init__(self, cwd, prompt, permission_mode, model, effort, disable_mcps, session_id=None, caller_conv_id=None, caller_conv_title=None, job_id=None, worktree_path=None, worktree_branch=None, base_repo_path=None):
+        self.id = job_id or uuid.uuid4().hex[:12]
         self.cwd = cwd
         self.prompt = prompt
         self.permission_mode = permission_mode
@@ -74,6 +76,10 @@ class Job:
         self.effort = effort
         self.disable_mcps = disable_mcps
         self.session_id = session_id
+        self.caller_conv_id, self.caller_conv_title = agent_registry.resolve_caller_conversation(caller_conv_id, caller_conv_title)
+        self.worktree_path = worktree_path or ""
+        self.worktree_branch = worktree_branch or agent_registry.detect_git_branch(cwd)
+        self.base_repo_path = base_repo_path or ""
         self.state = "starting"
         self.started = time.time()
         self.ended = None
@@ -87,6 +93,45 @@ class Job:
         self.log = os.path.join(JOBDIR, self.id + ".jsonl")
         self.before = snapshot(self.cwd)
         self.changes = None
+        self._last_sync = 0.0
+        self.last_event_type = ""
+        self.last_event_at = self.started
+        self.block_reason = ""
+
+    def sync_registry(self, explain=None, force=False):
+        now = time.time()
+        if not force and (now - self._last_sync) < 0.5:
+            return
+        self._last_sync = now
+        last_msg = self.final_result or (self.messages[-1] if self.messages else "")
+        agent_registry.upsert_session(
+            harness="ext-claude",
+            job_id=self.id,
+            state=self.state,
+            cwd=self.cwd,
+            task=self.prompt,
+            model=self.model or DEFAULT_MODEL,
+            effort=self.effort or DEFAULT_EFFORT,
+            session_id=self.session_id,
+            started_at=self.started,
+            ended_at=self.ended,
+            last_message=last_msg,
+            changed_files=self.changes,
+            errors=self.errors,
+            usage=self.usage,
+            cost_usd=self.cost_usd,
+            log_path=self.log,
+            explain=explain,
+            pid=self.proc.pid if self.proc else None,
+            caller_conversation_id=self.caller_conv_id,
+            caller_conversation_title=self.caller_conv_title,
+            last_event_type=self.last_event_type,
+            last_event_at=self.last_event_at,
+            block_reason=self.block_reason,
+            worktree_path=self.worktree_path,
+            worktree_branch=self.worktree_branch,
+            base_repo_path=self.base_repo_path,
+        )
 
     def argv(self):
         cmd = [
@@ -118,6 +163,10 @@ class Job:
             "exitCode": self.rc,
             "costUsd": self.cost_usd,
         }
+        if self.worktree_path:
+            d["worktreePath"] = self.worktree_path
+        if self.worktree_branch:
+            d["worktreeBranch"] = self.worktree_branch
         if detail == "summary":
             d["lastMessage"] = (self.final_result or (self.messages[-1] if self.messages else ""))[:1200]
             if self.errors:
@@ -148,10 +197,12 @@ def run_job(j):
             creationflags=creationflags,
         )
         j.state = "running"
+        j.sync_registry("Claude Code stream started", force=True)
     except Exception as e:
         j.state = "failed"
         j.errors.append(repr(e))
         j.ended = time.time()
+        j.sync_registry("Failed to launch Claude CLI", force=True)
         return
 
     def read_err():
@@ -176,12 +227,21 @@ def run_job(j):
                 continue
             if ev.get("session_id") and not j.session_id:
                 j.session_id = ev["session_id"]
+                j.sync_registry(force=True)
             t = ev.get("type")
+            if t:
+                j.last_event_type = str(t)
+                j.last_event_at = time.time()
             if t == "assistant":
                 msg = ev.get("message") or {}
                 for blk in msg.get("content") or []:
                     if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
                         j.messages.append(blk["text"])
+                        br = agent_registry.detect_blocked_reason(blk["text"])
+                        if br:
+                            j.state = "blocked"
+                            j.block_reason = br
+                j.sync_registry("Receiving assistant output")
             elif t == "result":
                 if ev.get("result") is not None:
                     j.final_result = ev["result"]
@@ -191,21 +251,40 @@ def run_job(j):
                     j.cost_usd = ev["total_cost_usd"]
                 if ev.get("is_error") and ev.get("result"):
                     j.errors.append(str(ev["result"])[:500])
+                br = agent_registry.detect_blocked_reason(ev.get("result"), is_error=bool(ev.get("is_error")))
+                if br:
+                    j.block_reason = br
+                j.sync_registry(force=True)
 
     j.rc = j.proc.wait()
     et.join(timeout=2)
     j.changes = diff_snap(j.before, snapshot(j.cwd))
     j.ended = time.time()
-    if j.state != "cancelled":
-        j.state = "completed" if j.rc == 0 else "failed"
+    if j.state == "cancelled" or agent_registry.is_cancelled("ext-claude", j.id):
+        j.state = "cancelled"
+        j.sync_registry("Cancelled from Agent Monitor", force=True)
+    else:
+        if j.block_reason:
+            j.state = "blocked"
+        else:
+            j.state = "completed" if j.rc == 0 else "failed"
+        j.sync_registry(j.block_reason or f"Exited with code {j.rc}", force=True)
 
 
-def start_job(cwd, prompt, permission_mode, model, effort, disable_mcps, session_id=None):
+def start_job(cwd, prompt, permission_mode, model, effort, disable_mcps, session_id=None, caller_conv_id=None, caller_conv_title=None, isolated_worktree=False, worktree_branch=None, worktree_path=None, base_repo_path=None):
     if not os.path.isdir(cwd):
         raise ValueError(f"workspacePath does not exist: {cwd}")
-    j = Job(cwd, prompt, permission_mode, model, effort, disable_mcps, session_id=session_id)
+    jid = uuid.uuid4().hex[:12]
+    wt_path = worktree_path or ""
+    wt_branch = worktree_branch or ""
+    base_repo = base_repo_path or ""
+    if isolated_worktree:
+        wt_path, wt_branch, base_repo = agent_registry.create_isolated_worktree(cwd, "ext-claude", jid, worktree_branch)
+        cwd = wt_path
+    j = Job(cwd, prompt, permission_mode, model, effort, disable_mcps, session_id=session_id, caller_conv_id=caller_conv_id, caller_conv_title=caller_conv_title, job_id=jid, worktree_path=wt_path, worktree_branch=wt_branch, base_repo_path=base_repo)
     with LOCK:
         JOBS[j.id] = j
+    j.sync_registry("Queued", force=True)
     threading.Thread(target=run_job, args=(j,), daemon=True).start()
     return j
 
@@ -248,6 +327,10 @@ TOOLS = [
                 },
                 "wait": {"type": "boolean", "default": False, "description": "Block until completion (up to waitMs)."},
                 "waitMs": {"type": "integer", "default": 600000},
+                "conversationId": {"type": "string", "description": "Optional calling Antigravity conversation ID for Agent Monitor grouping."},
+                "conversationTitle": {"type": "string", "description": "Optional calling Antigravity conversation title."},
+                "isolatedWorktree": {"type": "boolean", "default": False, "description": "Create an isolated git worktree for conflict-free parallel edits."},
+                "worktreeBranch": {"type": "string", "description": "Optional branch name when isolatedWorktree=true."},
             },
             "required": ["workspacePath", "task"],
         },
@@ -271,6 +354,7 @@ TOOLS = [
                 "disableMcps": {"type": "boolean", "default": True},
                 "wait": {"type": "boolean", "default": False},
                 "waitMs": {"type": "integer", "default": 600000},
+                "force": {"type": "boolean", "default": False, "description": "Bypass blocked-state safety guard."},
             },
             "required": ["sessionId", "task"],
         },
@@ -327,6 +411,10 @@ def call_tool(name, a):
             a.get("model") or DEFAULT_MODEL,
             a.get("effort") or DEFAULT_EFFORT,
             a.get("disableMcps", True),
+            caller_conv_id=a.get("conversationId"),
+            caller_conv_title=a.get("conversationTitle"),
+            isolated_worktree=bool(a.get("isolatedWorktree", False)),
+            worktree_branch=a.get("worktreeBranch"),
         )
         wait_for([j], a.get("waitMs", 600000) if a.get("wait") else 4000)
         return j.status("full" if a.get("wait") and j.state not in ("starting", "running") else "summary")
@@ -337,6 +425,11 @@ def call_tool(name, a):
             raise ValueError("workspacePath is required for a sessionId not started in this server")
         if prev and prev.state in ("starting", "running"):
             raise ValueError(f"session is busy with job {prev.id}")
+        reg_rec = agent_registry.find_latest_by_session("ext-claude", a["sessionId"])
+        is_blocked = (prev and prev.state == "blocked") or (reg_rec and reg_rec.get("state") == "blocked")
+        if is_blocked and not a.get("force"):
+            reason = (prev.block_reason if prev else "") or (reg_rec.get("blockReason") if reg_rec else "") or "waiting for approval/input"
+            raise ValueError(f"session is blocked ({reason}); inspect with claude_result/poll or pass force=true")
         j = start_job(
             cwd,
             a["task"],
@@ -345,6 +438,11 @@ def call_tool(name, a):
             a.get("effort") or (prev.effort if prev else None),
             a.get("disableMcps", True),
             session_id=a["sessionId"],
+            caller_conv_id=a.get("conversationId") or (prev.caller_conv_id if prev else None),
+            caller_conv_title=a.get("conversationTitle") or (prev.caller_conv_title if prev else None),
+            worktree_path=prev.worktree_path if prev else None,
+            worktree_branch=prev.worktree_branch if prev else None,
+            base_repo_path=prev.base_repo_path if prev else None,
         )
         wait_for([j], a.get("waitMs", 600000) if a.get("wait") else 4000)
         return j.status("full" if a.get("wait") and j.state not in ("starting", "running") else "summary")
@@ -357,8 +455,13 @@ def call_tool(name, a):
     if name == "claude_cancel":
         j = get_job(a["jobId"])
         if j.proc and j.proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(j.proc.pid), "/T", "/F"], capture_output=True)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(j.proc.pid), "/T", "/F"], capture_output=True)
+            else:
+                j.proc.terminate()
             j.state = "cancelled"
+            j.ended = time.time()
+            j.sync_registry("Cancelled by user/orchestrator", force=True)
         return j.status()
     if name == "claude_list":
         return {

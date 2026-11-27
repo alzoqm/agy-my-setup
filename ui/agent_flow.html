@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Flow Builder</title>
+  <style>
+    :root {
+      --bg: var(--color-background-primary, #0f1117);
+      --bg-card: var(--color-background-secondary, #181b23);
+      --bg-muted: var(--color-background-tertiary, #222632);
+      --text: var(--color-text-primary, #eef1f7);
+      --text-dim: var(--color-text-secondary, #9aa3b2);
+      --border: var(--color-border-primary, #2b3140);
+      --accent: var(--color-ring-primary, #60a5fa);
+      --ok: var(--color-text-success, #34d399);
+      --warn: var(--color-text-warning, #fbbf24);
+      --err: var(--color-text-danger, #f87171);
+      --font: var(--font-sans, system-ui, -apple-system, sans-serif);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 10px; background: var(--bg); color: var(--text);
+      font-family: var(--font); font-size: 12px; line-height: 1.4;
+    }
+    input, textarea, select, button {
+      background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 8px; font-size: 11px; font-family: inherit;
+    }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); color: #0b1020; border-color: transparent; font-weight: 700; }
+    button.danger { border-color: rgba(248,113,113,0.5); color: #fca5a5; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between;
+      padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px;
+    }
+    .topbar-inputs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
+    .topbar-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .workspace { display: grid; grid-template-columns: 210px 1fr; gap: 8px; min-height: 430px; }
+    @media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } }
+    .sidebar { display: flex; flex-direction: column; gap: 8px; }
+    .panel {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+    }
+    .sec-title { font-size: 11px; font-weight: 700; color: var(--text-dim); margin-bottom: 6px; }
+    .list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+    .list-btn {
+      text-align: left; padding: 5px 7px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); width: 100%;
+    }
+    .list-btn.active { border-color: var(--accent); background: var(--bg-muted); }
+    .palette-btn {
+      text-align: left; padding: 5px 7px; border-radius: 6px; border: 1px dashed var(--border);
+      background: var(--bg); width: 100%;
+    }
+    .palette-btn:hover { border-color: var(--accent); }
+    .main-col { display: flex; flex-direction: column; gap: 8px; }
+    .canvas-wrap {
+      position: relative; height: 340px; overflow: auto;
+      background-color: var(--bg-card);
+      background-image: radial-gradient(var(--border) 1px, transparent 1px);
+      background-size: 16px 16px;
+      border: 1px solid var(--border); border-radius: 8px;
+    }
+    .canvas-inner { position: relative; width: 920px; height: 520px; }
+    svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    svg.edges path { pointer-events: stroke; cursor: pointer; }
+    .node {
+      position: absolute; width: 178px; padding: 7px 8px; border-radius: 8px;
+      background: var(--bg); border: 1.5px solid var(--border);
+      user-select: none; cursor: grab; box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+    }
+    .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(96,165,250,0.25); }
+    .node.connecting-src { border-color: var(--warn); }
+    .node-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 3px; }
+    .step-badge {
+      font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+      background: rgba(96,165,250,0.2); color: #93c5fd;
+    }
+    .conn-btn {
+      font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--bg-muted);
+      border: 1px solid var(--border); color: var(--text);
+    }
+    .node-title { font-weight: 600; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .node-sub { font-size: 10px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .inspector { display: grid; grid-template-columns: 1fr 2fr auto; gap: 8px; align-items: start; }
+    @media (max-width: 720px) { .inspector { grid-template-columns: 1fr; } }
+    .status-msg { font-size: 11px; color: var(--ok); }
+    .warn-msg { font-size: 11px; color: var(--warn); font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="topbar-inputs">
+      <input id="flowName" placeholder="플로우 이름 (예: 구현-크로스리뷰)" style="width:185px;font-weight:600;" />
+      <input id="flowDesc" placeholder="플로우 설명" style="flex:1;min-width:160px;" />
+    </div>
+    <div class="topbar-actions">
+      <button id="newBtn">새 플로우</button>
+      <button id="saveBtn" class="primary">저장</button>
+      <button id="delBtn" class="danger">삭제</button>
+      <button id="runChatBtn" title="현재 대화에서 이 플로우를 실행하도록 요청">채팅에서 실행</button>
+    </div>
+  </div>
+
+  <div id="banner" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">
+    <span id="statusText" class="status-msg">블록을 추가하고 '연결' 버튼으로 화살표를 이어 플로우를 구성하세요.</span>
+    <span class="mono" style="font-size:10px;color:var(--text-dim);">화살표 클릭 시 연결 삭제</span>
+  </div>
+
+  <div class="workspace">
+    <div class="sidebar">
+      <div class="panel">
+        <div class="sec-title">저장된 플로우 템플릿</div>
+        <div class="list" id="flowList"></div>
+      </div>
+      <div class="panel">
+        <div class="sec-title">에이전트 블록 추가 (+)</div>
+        <div class="list" id="palette" style="max-height:220px;"></div>
+      </div>
+    </div>
+
+    <div class="main-col">
+      <div class="canvas-wrap">
+        <div class="canvas-inner" id="canvas">
+          <svg class="edges" id="edgeSvg">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"></path>
+              </marker>
+            </defs>
+          </svg>
+          <div id="nodesLayer"></div>
+        </div>
+      </div>
+
+      <div class="panel" id="inspectorPanel"></div>
+    </div>
+  </div>
+
+  <script>
+    let rpcId = 1;
+    const pending = new Map();
+    let hostCaps = {};
+    let catalog = [];
+    let flows = [];
+    let cur = { name: "", description: "", nodes: [], edges: [] };
+    let selectedNodeId = null;
+    let connectFromId = null;
+    let dragState = null;
+
+    function postRpc(method, params) {
+      const id = rpcId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+      });
+    }
+
+    function applyTheme(ctx) {
+      const vars = ctx?.styles?.variables;
+      if (!vars) return;
+      for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    }
+
+    function setStatus(msg, isWarn = false) {
+      const el = document.getElementById("statusText");
+      el.textContent = msg;
+      el.className = isWarn ? "warn-msg" : "status-msg";
+    }
+
+    function computeStages() {
+      const nodes = cur.nodes || [];
+      const edges = cur.edges || [];
+      const ids = new Set(nodes.map(n => n.id));
+      const indeg = {};
+      const adj = {};
+      nodes.forEach(n => { indeg[n.id] = 0; adj[n.id] = []; });
+      edges.forEach(e => {
+        if (ids.has(e.from) && ids.has(e.to) && e.from !== e.to) {
+          adj[e.from].push(e.to);
+          indeg[e.to]++;
+        }
+      });
+      const q = nodes.filter(n => indeg[n.id] === 0).map(n => n.id);
+      const stepMap = {};
+      let step = 1, visited = 0;
+      while (q.length) {
+        const len = q.length;
+        for (let i = 0; i < len; i++) {
+          const u = q.shift();
+          visited++;
+          stepMap[u] = step;
+          for (const v of adj[u]) {
+            indeg[v]--;
+            if (indeg[v] === 0) q.push(v);
+          }
+        }
+        step++;
+      }
+      return { stepMap, hasCycle: visited < nodes.length };
+    }
+
+    function loadFlow(fl) {
+      cur = JSON.parse(JSON.stringify(fl || { name: "", description: "", nodes: [], edges: [] }));
+      document.getElementById("flowName").value = cur.name || "";
+      document.getElementById("flowDesc").value = cur.description || "";
+      selectedNodeId = cur.nodes[0]?.id || null;
+      connectFromId = null;
+      renderAll();
+    }
+
+    function renderSidebar() {
+      const fl = document.getElementById("flowList");
+      fl.innerHTML = flows.map(f => `
+        <button class="list-btn ${f.name === cur.name ? "active" : ""}" data-name="${esc(f.name)}">
+          <div style="font-weight:600;">${esc(f.name)}</div>
+          <div style="font-size:10px;color:var(--text-dim);">${(f.nodes || []).length}블록 · ${esc(f.description || "설명 없음")}</div>
+        </button>
+      `).join("") || '<div style="color:var(--text-dim);font-size:11px;">저장된 템플릿 없음</div>';
+
+      fl.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+        const found = flows.find(x => x.name === b.dataset.name);
+        if (found) loadFlow(found);
+      }));
+
+      const pal = document.getElementById("palette");
+      pal.innerHTML = catalog.map(a => `
+        <button class="palette-btn" data-agent="${esc(a.id)}">
+          <div style="font-weight:600;">+ ${esc(a.label)}</div>
+          <div style="font-size:10px;color:var(--text-dim);">${esc(a.role)}</div>
+        </button>
+      `).join("");
+
+      pal.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+        const meta = catalog.find(x => x.id === b.dataset.agent);
+        if (!meta) return;
+        const nid = "n" + Math.random().toString(36).slice(2, 6);
+        const offset = (cur.nodes.length % 5) * 35;
+        cur.nodes.push({
+          id: nid,
+          agent: meta.id,
+          label: meta.label,
+          effort: meta.effort || "medium",
+          prompt: `${meta.role} 역할을 수행하라.`,
+          isolatedWorktree: meta.id === "claude-sonnet" || meta.id === "claude-opus",
+          x: 50 + offset * 2,
+          y: 40 + offset,
+        });
+        selectedNodeId = nid;
+        renderCanvas();
+        renderInspector();
+      }));
+    }
+
+    function renderCanvas() {
+      const { stepMap, hasCycle } = computeStages();
+      if (hasCycle) setStatus("경고: 순환 참조(Cycle)가 있습니다. 화살표 방향을 확인하세요.", true);
+
+      const svg = document.getElementById("edgeSvg");
+      const defs = svg.querySelector("defs").outerHTML;
+      const paths = (cur.edges || []).map(e => {
+        const a = cur.nodes.find(n => n.id === e.from);
+        const b = cur.nodes.find(n => n.id === e.to);
+        if (!a || !b) return "";
+        const x1 = (a.x || 0) + 178, y1 = (a.y || 0) + 34;
+        const x2 = (b.x || 0), y2 = (b.y || 0) + 34;
+        const dx = Math.max(45, Math.abs(x2 - x1) * 0.5);
+        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        return `<path data-eid="${esc(e.id)}" d="${d}" stroke="#60a5fa" stroke-width="2" fill="none" marker-end="url(#arrow)"></path>`;
+      }).join("");
+      svg.innerHTML = defs + paths;
+      svg.querySelectorAll("path[data-eid]").forEach(p => {
+        p.addEventListener("click", () => {
+          cur.edges = cur.edges.filter(e => e.id !== p.dataset.eid);
+          renderCanvas();
+        });
+      });
+
+      const layer = document.getElementById("nodesLayer");
+      layer.innerHTML = (cur.nodes || []).map(n => {
+        const meta = catalog.find(x => x.id === n.agent) || {};
+        const step = stepMap[n.id] ? `Step ${stepMap[n.id]}` : "Cycle";
+        return `
+          <div class="node ${n.id === selectedNodeId ? "selected" : ""} ${n.id === connectFromId ? "connecting-src" : ""}"
+               data-nid="${esc(n.id)}" style="left:${n.x || 40}px;top:${n.y || 40}px;">
+            <div class="node-head">
+              <span class="step-badge">${step}</span>
+              <button class="conn-btn" data-conn="${esc(n.id)}">${connectFromId === n.id ? "취소" : "연결 →"}</button>
+            </div>
+            <div class="node-title">${esc(n.label || meta.label || n.agent)}</div>
+            <div class="node-sub">${esc(meta.harness || "")} · ${esc(meta.model || "")} · ${esc(n.effort || meta.effort || "medium")}${n.isolatedWorktree ? " · wt" : ""}</div>
+          </div>
+        `;
+      }).join("");
+
+      layer.querySelectorAll(".conn-btn").forEach(btn => {
+        btn.addEventListener("mousedown", ev => ev.stopPropagation());
+        btn.addEventListener("click", ev => {
+          ev.stopPropagation();
+          const nid = btn.dataset.conn;
+          if (connectFromId === nid) {
+            connectFromId = null;
+            setStatus("연결 모드를 취소했습니다.");
+          } else {
+            connectFromId = nid;
+            setStatus("화살표를 받을 대상 블록을 클릭하세요.", true);
+          }
+          renderCanvas();
+        });
+      });
+
+      layer.querySelectorAll(".node").forEach(el => {
+        el.addEventListener("mousedown", ev => {
+          const nid = el.dataset.nid;
+          if (connectFromId && connectFromId !== nid) {
+            const exists = cur.edges.some(e => e.from === connectFromId && e.to === nid);
+            if (!exists) {
+              cur.edges.push({ id: "e" + Math.random().toString(36).slice(2, 6), from: connectFromId, to: nid });
+              setStatus("화살표로 연결했습니다.");
+            }
+            connectFromId = null;
+            selectedNodeId = nid;
+            renderCanvas();
+            renderInspector();
+            return;
+          }
+          selectedNodeId = nid;
+          const node = cur.nodes.find(n => n.id === nid);
+          dragState = { nid, startX: ev.clientX, startY: ev.clientY, origX: node.x || 0, origY: node.y || 0 };
+          renderCanvas();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderInspector() {
+      const panel = document.getElementById("inspectorPanel");
+      const n = cur.nodes.find(x => x.id === selectedNodeId);
+      if (!n) {
+        panel.innerHTML = `<div style="color:var(--text-dim);">캔버스에서 블록을 클릭하면 역할 라벨과 작업 지시 프롬프트를 편집할 수 있습니다.</div>`;
+        return;
+      }
+      const curEff = n.effort || (catalog.find(x => x.id === n.agent)?.effort) || "medium";
+      const effOpts = ["low", "medium", "high", "xhigh", "max"].map(e =>
+        `<option value="${e}" ${curEff === e ? "selected" : ""}>${e}</option>`
+      ).join("");
+      panel.innerHTML = `
+        <div class="inspector">
+          <div>
+            <div class="sec-title">블록 라벨 &amp; Effort</div>
+            <input id="nodeLabel" value="${esc(n.label || "")}" style="width:100%;margin-bottom:6px;" />
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+              <span style="font-size:11px;color:var(--text-dim);">Effort</span>
+              <select id="nodeEffort" style="flex:1;">${effOpts}</select>
+            </div>
+            <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-dim);cursor:pointer;">
+              <input id="nodeWt" type="checkbox" ${n.isolatedWorktree ? "checked" : ""} />
+              격리 Git Worktree 사용
+            </label>
+          </div>
+          <div>
+            <div class="sec-title">에이전트 작업 지시 템플릿 (Prompt)</div>
+            <textarea id="nodePrompt" rows="3" style="width:100%;resize:vertical;">${esc(n.prompt || "")}</textarea>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
+            <button id="delNodeBtn" class="danger">블록 삭제</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("nodeLabel").addEventListener("input", e => { n.label = e.target.value; renderCanvas(); });
+      document.getElementById("nodeEffort").addEventListener("change", e => { n.effort = e.target.value; renderCanvas(); });
+      document.getElementById("nodeWt").addEventListener("change", e => { n.isolatedWorktree = e.target.checked; renderCanvas(); });
+      document.getElementById("nodePrompt").addEventListener("input", e => { n.prompt = e.target.value; });
+      document.getElementById("delNodeBtn").addEventListener("click", () => {
+        cur.nodes = cur.nodes.filter(x => x.id !== n.id);
+        cur.edges = cur.edges.filter(e => e.from !== n.id && e.to !== n.id);
+        selectedNodeId = cur.nodes[0]?.id || null;
+        renderCanvas();
+        renderInspector();
+      });
+    }
+
+    function renderAll() {
+      renderSidebar();
+      renderCanvas();
+      renderInspector();
+    }
+
+    window.addEventListener("mousemove", ev => {
+      if (!dragState) return;
+      const n = cur.nodes.find(x => x.id === dragState.nid);
+      if (!n) return;
+      n.x = Math.max(10, dragState.origX + (ev.clientX - dragState.startX));
+      n.y = Math.max(10, dragState.origY + (ev.clientY - dragState.startY));
+      renderCanvas();
+    });
+    window.addEventListener("mouseup", () => { dragState = null; });
+
+    document.getElementById("newBtn").addEventListener("click", () => {
+      loadFlow({ name: "", description: "", nodes: [], edges: [] });
+      setStatus("새 플로우 템플릿을 작성 중입니다.");
+    });
+
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      cur.name = document.getElementById("flowName").value.trim();
+      cur.description = document.getElementById("flowDesc").value.trim();
+      if (!cur.name) { setStatus("플로우 이름을 입력해 주세요.", true); return; }
+      try {
+        const res = await postRpc("tools/call", {
+          name: "save_agent_flow",
+          arguments: { name: cur.name, description: cur.description, nodes: cur.nodes, edges: cur.edges },
+        });
+        if (res?.structuredContent) {
+          flows = res.structuredContent.flows || [];
+          loadFlow(res.structuredContent.selected || cur);
+          setStatus(`'${cur.name}' 플로우를 저장했습니다.`);
+        }
+      } catch (e) { setStatus("저장 실패: " + (e.message || e), true); }
+    });
+
+    document.getElementById("delBtn").addEventListener("click", async () => {
+      const name = document.getElementById("flowName").value.trim();
+      if (!name) return;
+      try {
+        const res = await postRpc("tools/call", { name: "delete_agent_flow", arguments: { name } });
+        if (res?.structuredContent) {
+          flows = res.structuredContent.flows || [];
+          loadFlow(res.structuredContent.selected || { name: "", description: "", nodes: [], edges: [] });
+          setStatus(`'${name}' 플로우를 삭제했습니다.`);
+        }
+      } catch (e) {}
+    });
+
+    document.getElementById("runChatBtn").addEventListener("click", async () => {
+      const name = document.getElementById("flowName").value.trim();
+      if (!name) { setStatus("먼저 플로우 이름을 지정하고 저장해 주세요.", true); return; }
+      if (!hostCaps?.message) { setStatus("현재 화면에서는 채팅 전송이 지원되지 않습니다. 채팅에서 플로우 이름을 직접 언급해 주세요.", true); return; }
+      try {
+        await postRpc("ui/message", {
+          role: "user",
+          content: [{ type: "text", text: `"${name}" 플로우 템플릿을 조회(get_agent_flow)해서 이 흐름대로 작업을 진행해줘.` }],
+        });
+        setStatus(`채팅으로 '${name}' 실행 요청을 보냈습니다.`);
+      } catch (e) {}
+    });
+
+    window.addEventListener("message", ev => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(msg.error);
+        else resolve(msg.result);
+        return;
+      }
+      if (msg.method === "ui/notifications/tool-result" && msg.params?.structuredContent) {
+        const sc = msg.params.structuredContent;
+        catalog = sc.catalog || catalog;
+        flows = sc.flows || flows;
+        if (sc.selected) loadFlow(sc.selected);
+        else renderAll();
+      } else if (msg.method === "ui/notifications/host-context-changed") {
+        applyTheme(msg.params);
+      }
+    });
+
+    (async function init() {
+      try {
+        const initRes = await postRpc("ui/initialize", {
+          appInfo: { name: "Agent Flow Builder", version: "1.0.0" },
+          appCapabilities: {},
+          protocolVersion: "2025-06-18",
+        });
+        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+        if (initRes?.hostCapabilities) hostCaps = initRes.hostCapabilities;
+        if (initRes?.hostContext) applyTheme(initRes.hostContext);
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

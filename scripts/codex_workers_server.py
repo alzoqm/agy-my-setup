@@ -8,6 +8,8 @@ Tools: codex_start, codex_send, codex_poll, codex_result, codex_cancel, codex_li
 """
 import glob, json, os, shutil, subprocess, sys, threading, time, uuid
 
+import agent_registry
+
 SERVER = {"name": "codex-workers", "version": "1.1.0"}
 # User rule (2026-11-15): the GPT worker runs gpt-6-luna at medium effort and is used ONLY for asset
 # generation (images etc.). Coding work goes to the dsh workers.
@@ -111,10 +113,14 @@ def summarize(item):
 
 
 class Job:
-    def __init__(self, cwd, prompt, sandbox, model, effort, thread_id=None):
-        self.id = uuid.uuid4().hex[:12]
+    def __init__(self, cwd, prompt, sandbox, model, effort, thread_id=None, caller_conv_id=None, caller_conv_title=None, job_id=None, worktree_path=None, worktree_branch=None, base_repo_path=None):
+        self.id = job_id or uuid.uuid4().hex[:12]
         self.cwd, self.prompt, self.sandbox, self.model, self.effort = cwd, prompt, sandbox, model, effort
         self.thread_id = thread_id
+        self.caller_conv_id, self.caller_conv_title = agent_registry.resolve_caller_conversation(caller_conv_id, caller_conv_title)
+        self.worktree_path = worktree_path or ""
+        self.worktree_branch = worktree_branch or agent_registry.detect_git_branch(cwd)
+        self.base_repo_path = base_repo_path or ""
         self.state = "starting"
         self.started = time.time()
         self.ended = None
@@ -125,6 +131,50 @@ class Job:
         self.log = os.path.join(JOBDIR, self.id + ".jsonl")
         self.before = snapshot(self.cwd)
         self.changes = None
+        self._last_sync = 0.0
+        self.last_event_type = ""
+        self.last_event_at = self.started
+        self.block_reason = ""
+
+    def sync_registry(self, explain=None, force=False):
+        now = time.time()
+        if not force and (now - self._last_sync) < 0.5:
+            return
+        self._last_sync = now
+        if self.changes is not None:
+            changed = self.changes
+        else:
+            changed = sorted({c["path"] for i in self.items if i["type"] == "file_change" for c in i["changes"] if c.get("path")})
+        cmds = [i for i in self.items if i["type"] == "command_execution"]
+        last_msg = self.messages[-1] if self.messages else ""
+        agent_registry.upsert_session(
+            harness="ext-codex",
+            job_id=self.id,
+            state=self.state,
+            cwd=self.cwd,
+            task=self.prompt,
+            model=self.model or DEFAULT_MODEL,
+            effort=self.effort or DEFAULT_EFFORT,
+            session_id=self.thread_id,
+            started_at=self.started,
+            ended_at=self.ended,
+            last_message=last_msg,
+            commands_run=cmds,
+            changed_files=changed,
+            errors=self.errors,
+            usage=self.usage,
+            log_path=self.log,
+            explain=explain,
+            pid=self.proc.pid if self.proc else None,
+            caller_conversation_id=self.caller_conv_id,
+            caller_conversation_title=self.caller_conv_title,
+            last_event_type=self.last_event_type,
+            last_event_at=self.last_event_at,
+            block_reason=self.block_reason,
+            worktree_path=self.worktree_path,
+            worktree_branch=self.worktree_branch,
+            base_repo_path=self.base_repo_path,
+        )
 
     def argv(self):
         exe = codex_exe()
@@ -145,6 +195,7 @@ class Job:
             self.proc.stdin.write(self.prompt.encode("utf-8"))
             self.proc.stdin.close()
             self.state = "running"
+            self.sync_registry("Codex exec stream started", force=True)
             err_buf = []
             threading.Thread(target=lambda: err_buf.append(self.proc.stderr.read()), daemon=True).start()
             with open(self.log, "ab") as lg:
@@ -156,12 +207,19 @@ class Job:
                         continue
                     self.on_event(ev)
             self.rc = self.proc.wait()
-            if self.rc != 0 and self.state == "running":
+            if self.state == "cancelled" or agent_registry.is_cancelled("ext-codex", self.id):
+                self.state = "cancelled"
+            elif self.rc != 0 and self.state == "running":
                 tail = (err_buf[0] if err_buf else b"").decode("utf-8", "replace")[-1500:]
                 self.errors.append(f"exit code {self.rc}: {tail}")
-                self.state = "failed"
+                br = agent_registry.detect_blocked_reason(tail, is_error=True)
+                if br:
+                    self.block_reason = br
+                    self.state = "blocked"
+                else:
+                    self.state = "failed"
             elif self.state == "running":
-                self.state = "completed"
+                self.state = "blocked" if self.block_reason else "completed"
         except Exception as e:
             self.errors.append(repr(e))
             self.state = "failed"
@@ -171,22 +229,41 @@ class Job:
                 self.changes = diff_snap(self.before, snapshot(self.cwd))
             except Exception as e:
                 self.changes = {"error": repr(e)}
+            reason = "Cancelled from Agent Monitor" if self.state == "cancelled" else (f"Exited with code {self.rc}" if self.rc is not None else "Execution ended")
+            self.sync_registry(reason, force=True)
 
     def on_event(self, ev):
         t = ev.get("type")
+        if t:
+            self.last_event_type = str(t)
+            self.last_event_at = time.time()
         if t == "thread.started":
             self.thread_id = ev.get("thread_id")
+            self.sync_registry(force=True)
         elif t == "item.completed":
             it = ev.get("item", {})
             self.items.append(summarize(it))
             if it.get("type") == "agent_message":
-                self.messages.append(it.get("text") or "")
+                txt = it.get("text") or ""
+                self.messages.append(txt)
+                br = agent_registry.detect_blocked_reason(txt)
+                if br:
+                    self.block_reason = br
+                    self.state = "blocked"
+            self.sync_registry(f"Event: {it.get('type') or 'item.completed'}")
         elif t == "turn.completed":
             self.usage = ev.get("usage")
+            self.sync_registry(force=True)
         elif t in ("turn.failed", "error"):
-            self.errors.append(json.dumps(ev, ensure_ascii=False)[:1500])
-            if t == "turn.failed":
+            msg = json.dumps(ev, ensure_ascii=False)[:1500]
+            self.errors.append(msg)
+            br = agent_registry.detect_blocked_reason(msg, is_error=True)
+            if br:
+                self.block_reason = br
+                self.state = "blocked"
+            elif t == "turn.failed":
                 self.state = "failed"
+            self.sync_registry(self.block_reason or "Codex turn error", force=True)
 
     def status(self, detail="summary"):
         if self.changes is not None:
@@ -199,6 +276,10 @@ class Job:
              "elapsedSec": round((self.ended or time.time()) - self.started, 1),
              "commandCount": len(cmds), "failedCommands": sum(1 for c in cmds if c.get("exit_code") not in (0, None)),
              "changedFiles": changed, "usage": self.usage, "errors": self.errors}
+        if self.worktree_path:
+            d["worktreePath"] = self.worktree_path
+        if self.worktree_branch:
+            d["worktreeBranch"] = self.worktree_branch
         last = self.messages[-1] if self.messages else ""
         if detail == "summary":
             d["lastMessage"] = last[:600] + ("…[truncated; use codex_result]" if len(last) > 600 else "")
@@ -208,14 +289,23 @@ class Job:
         return d
 
 
-def start_job(cwd, prompt, sandbox, model, effort, thread_id=None):
+def start_job(cwd, prompt, sandbox, model, effort, thread_id=None, caller_conv_id=None, caller_conv_title=None, isolated_worktree=False, worktree_branch=None, worktree_path=None, base_repo_path=None):
     if not os.path.isdir(cwd):
         raise ValueError(f"workspacePath does not exist: {cwd}")
     if sandbox not in ("read-only", "workspace-write"):
         raise ValueError("sandbox must be read-only or workspace-write (danger-full-access is not offered)")
-    j = Job(os.path.abspath(cwd), prompt, sandbox, model or DEFAULT_MODEL, effort or DEFAULT_EFFORT, thread_id)
+    jid = uuid.uuid4().hex[:12]
+    abs_cwd = os.path.abspath(cwd)
+    wt_path = worktree_path or ""
+    wt_branch = worktree_branch or ""
+    base_repo = base_repo_path or ""
+    if isolated_worktree:
+        wt_path, wt_branch, base_repo = agent_registry.create_isolated_worktree(abs_cwd, "ext-codex", jid, worktree_branch)
+        abs_cwd = wt_path
+    j = Job(abs_cwd, prompt, sandbox, model or DEFAULT_MODEL, effort or DEFAULT_EFFORT, thread_id, caller_conv_id=caller_conv_id, caller_conv_title=caller_conv_title, job_id=jid, worktree_path=wt_path, worktree_branch=wt_branch, base_repo_path=base_repo)
     with LOCK:
         JOBS[j.id] = j
+    j.sync_registry("Queued", force=True)
     threading.Thread(target=j.run, daemon=True).start()
     return j
 
@@ -243,7 +333,11 @@ TOOLS = [
          "model": {"type": "string", "description": "Optional Codex/GPT model override (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna)."},
          "reasoningEffort": {"type": "string", "description": "Reasoning effort (e.g. minimal, low, medium, high, xhigh, max, ultra)."},
          "wait": {"type": "boolean", "default": False},
-         "waitMs": {"type": "number", "default": 600000}}}},
+         "waitMs": {"type": "number", "default": 600000},
+         "conversationId": {"type": "string", "description": "Optional calling Antigravity conversation ID for Agent Monitor grouping."},
+         "conversationTitle": {"type": "string", "description": "Optional calling Antigravity conversation title."},
+         "isolatedWorktree": {"type": "boolean", "default": False, "description": "Create an isolated git worktree for conflict-free parallel edits."},
+         "worktreeBranch": {"type": "string", "description": "Optional branch name when isolatedWorktree=true."}}}},
     {"name": "codex_send",
      "description": "Send a follow-up message to an existing Codex conversation (by threadId from codex_start/codex_poll). The worker keeps its earlier context. Returns a new jobId.",
      "inputSchema": {"type": "object", "required": ["threadId", "task"], "properties": {
@@ -251,7 +345,8 @@ TOOLS = [
          "workspacePath": {"type": "string", "description": "Defaults to the folder of the thread's previous job."},
          "sandbox": {"type": "string", "enum": ["read-only", "workspace-write"], "default": "workspace-write"},
          "model": {"type": "string"}, "reasoningEffort": {"type": "string"},
-         "wait": {"type": "boolean", "default": False}, "waitMs": {"type": "number", "default": 600000}}}},
+         "wait": {"type": "boolean", "default": False}, "waitMs": {"type": "number", "default": 600000},
+         "force": {"type": "boolean", "default": False, "description": "Bypass blocked-state safety guard."}}}},
     {"name": "codex_poll",
      "description": "Status of one or more jobs: state (running/completed/failed/cancelled), threadId, elapsed seconds, commands run, changed files, token usage, last message (truncated). waitMs>0 blocks until all listed jobs finish or the wait ends.",
      "inputSchema": {"type": "object", "required": ["jobIds"], "properties": {
@@ -270,7 +365,9 @@ TOOLS = [
 
 def call_tool(name, a):
     if name == "codex_start":
-        j = start_job(a["workspacePath"], a["task"], a.get("sandbox", "workspace-write"), a.get("model"), a.get("reasoningEffort"))
+        j = start_job(a["workspacePath"], a["task"], a.get("sandbox", "workspace-write"), a.get("model"), a.get("reasoningEffort"),
+                      caller_conv_id=a.get("conversationId"), caller_conv_title=a.get("conversationTitle"),
+                      isolated_worktree=bool(a.get("isolatedWorktree", False)), worktree_branch=a.get("worktreeBranch"))
         if a.get("wait"):
             wait_for([j], a.get("waitMs", 600000))
         else:
@@ -283,8 +380,18 @@ def call_tool(name, a):
             raise ValueError("workspacePath is required for a thread not started in this session")
         if prev and prev.state in ("starting", "running"):
             raise ValueError(f"thread is busy with job {prev.id}; wait for it or cancel it first")
+        reg_rec = agent_registry.find_latest_by_session("ext-codex", a["threadId"])
+        is_blocked = (prev and prev.state == "blocked") or (reg_rec and reg_rec.get("state") == "blocked")
+        if is_blocked and not a.get("force"):
+            reason = (prev.block_reason if prev else "") or (reg_rec.get("blockReason") if reg_rec else "") or "waiting for approval/input"
+            raise ValueError(f"thread is blocked ({reason}); inspect with codex_result/poll or pass force=true")
         j = start_job(cwd, a["task"], a.get("sandbox", "workspace-write"), a.get("model") or (prev.model if prev else None),
-                      a.get("reasoningEffort") or (prev.effort if prev else None), thread_id=a["threadId"])
+                      a.get("reasoningEffort") or (prev.effort if prev else None), thread_id=a["threadId"],
+                      caller_conv_id=a.get("conversationId") or (prev.caller_conv_id if prev else None),
+                      caller_conv_title=a.get("conversationTitle") or (prev.caller_conv_title if prev else None),
+                      worktree_path=prev.worktree_path if prev else None,
+                      worktree_branch=prev.worktree_branch if prev else None,
+                      base_repo_path=prev.base_repo_path if prev else None)
         if a.get("wait"):
             wait_for([j], a.get("waitMs", 600000))
         return j.status("full" if a.get("wait") and j.state != "running" else "summary")
@@ -297,8 +404,13 @@ def call_tool(name, a):
     if name == "codex_cancel":
         j = get(a["jobId"])
         if j.proc and j.proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(j.proc.pid), "/T", "/F"], capture_output=True)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(j.proc.pid), "/T", "/F"], capture_output=True)
+            else:
+                j.proc.terminate()
             j.state = "cancelled"
+            j.ended = time.time()
+            j.sync_registry("Cancelled by user/orchestrator", force=True)
         return j.status()
     if name == "codex_list":
         return {"jobs": [{"jobId": j.id, "threadId": j.thread_id, "state": j.state, "cwd": j.cwd,

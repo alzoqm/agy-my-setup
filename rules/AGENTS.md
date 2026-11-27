@@ -32,27 +32,26 @@ When answering visual, character, lore, product, architecture, algorithm, or com
 
 ---
 
-# External Subagents
+# External Subagents (Custom Machine Config)
 
-You have three local external subagent MCP servers available when enabled:
-- `ext-claude`: Claude Code subagent (`claude_start`, `claude_send`, `claude_poll`, `claude_result`) — all models and efforts allowed
-- `ext-codex`: OpenAI Codex / GPT subagent (`codex_start`, `codex_send`, `codex_poll`, `codex_result`) — all models and efforts allowed
-- `ext-dsh`: DeepSeek Harness Desktop subagent (`session_create`, `session_send`, `session_poll`, `session_result`, `model_list`)
+Enabled external subagent MCP servers on this machine (primary: `ext-claude`):
+- `ext-claude`: Claude Code CLI (`claude_start`, `claude_send`, `claude_poll`, `claude_result`, `claude_info`) — default `sonnet` (`medium`)
+- `ext-codex`: OpenAI Codex / GPT (`codex_start`, `codex_send`, `codex_poll`, `codex_result`, `codex_info`) — default `gpt-6.2-sol` (`medium`)
 
-## DeepSeek Harness (`ext-dsh`) Model Restriction
-For `ext-dsh` (DeepSeek Harness), ONLY use these two OpenCode models:
-1. `opencode-go` / `deepseek-v4.1-flash`
-2. `opencode-go` / `muse-spark-1.3-contributor`
+## Task Allocation & Model Tiers
+- **Planning (Antigravity)**:
+  - **Antigravity (`gemini 4 neon`, effort `medium`)**: Product/feature planning (기획), requirement scoping, task breakdown, and direct handling of simple file reads, small localized edits, and shell checks.
+- **`ext-claude` [**Primary Worker (~80%)**, weight=8]**:
+  - **Research / Bulk survey tier**: `haiku` (Haiku 5.5, effort `low`) for large-scale information gathering, multi-file surveys, and high-volume read-only exploration.
+  - **Design / Architecture tier**: `fable` (Fable 5.2, effort `high`) for system architecture, technical specs, and design planning.
+  - **Normal/default tier**: `sonnet` (Sonnet 5.5, effort `medium`) for primary feature implementation, refactoring, tests, and docs.
+  - **Hard/complex tier**: `opus` (Opus 5.5, effort `high`) for hard algorithms, multi-module root-cause debugging, and complex implementation.
+- **Reviewer (`ext-codex` [~20%, weight=2])**:
+  - **`ext-codex` (`gpt-6.2-sol`, effort `medium`)**: Dedicated code/design review and sandboxed verification (review handled by `ext-codex` only); asset generation: `gpt-6-luna` (effort `medium`).
 
-## Quota Ratio & Task Allocation Policy
-Respect the available quota ratio **OpenCode Go (`ext-dsh`) 10x : Claude (`ext-claude`) 2x : GPT (`ext-codex`) 1x**:
-- **`ext-dsh` (10x, ~75-80% of work)**: Default primary worker. Use `muse-spark-1.3-contributor` (`medium`/`high`) for general implementation, refactoring, tests, docs, and first-pass review (no confidential/secret data). Use `deepseek-v4.1-flash` (`high`/`max`) for hard algorithms, critical verification, large single outputs, and confidential tasks.
-- **`ext-claude` (2x, ~15% of work)**: Reserve for architecture design, multi-module root-cause debugging, and precision code review (`opus`), or fallback when `ext-dsh` is limited/unsuitable (`sonnet`/`haiku`).
-- **`ext-codex` (1x, ~5-10% of work)**: Most scarce quota. Reserve for hardest unsolved reasoning/concurrency/build problems, sandboxed autonomous test loops (`gpt-6.2-sol`), or asset generation (`gpt-6-luna`).
-- **Main agent (Antigravity)**: Handle simple reads, small edits, and direct commands yourself rather than spending external subagent quota.
+## Quota Exhaustion / Fallback Order
+- Escalate within the active harness first (normal tier -> hard tier).
+- If a harness is rate-limited or unavailable, fall back along: `ext-claude` -> `ext-codex` -> Antigravity direct execution.
 
-## Quota Exhaustion / Rate-Limit Fallback
-- **`ext-dsh` model/pool exhausted**: Switch between `muse-spark-1.3-contributor` and `deepseek-v4.1-flash` first; if all `ext-dsh` is exhausted, fall back to `ext-claude` (`haiku`/`sonnet` first to protect `opus`) and handle simple work directly.
-- **`ext-claude` exhausted**: Route to `ext-dsh` (`deepseek-v4.1-flash` for architecture/review/bugs, `muse-spark-1.3-contributor` for implementation), transferring a brief summary of progress if resuming. Escalate only remaining blockers to `ext-codex`.
-- **`ext-codex` exhausted**: Route assets to built-in `image-generator`, hard reasoning to `ext-claude` (`opus` `xhigh`/`max`) or `ext-dsh` (`deepseek-v4.1-flash` `max`), and shell/test loops to `ext-claude` or direct `run_command`.
-- **Multi-agent exhaustion**: Do work directly in Antigravity, lower `effort` (`medium`/`low`), and pass minimal file/line context only.
+## Agent Flow Templates (`agent-flow`)
+- When the user mentions a saved flow template name in chat (e.g., `"구현-크로스리뷰 플로우로 진행해줘"`), call `get_agent_flow(name)` (or `list_agent_flows` to match) on `agent-flow`, then execute the returned `stages` in topological order using the specified `harness`, `model`, `effort`, `isolatedWorktree`, and `prompt`, passing prior stage outputs/diffs to downstream nodes.

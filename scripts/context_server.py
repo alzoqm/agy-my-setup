@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Pure-Python MCP server + MCP App (SEP-1865) for Antigravity Context Inspector."""
+from __future__ import annotations
 
 import glob
 import json

@@ -234,6 +234,15 @@ def main() -> int:
             "args": ["-X", "utf8", "${PLUGIN_ROOT}/scripts/context_server.py"],
         }
 
+    servers["agent-monitor"] = {
+        "command": py_cmd,
+        "args": ["-X", "utf8", "${PLUGIN_ROOT}/scripts/agent_monitor_server.py"],
+    }
+    servers["agent-flow"] = {
+        "command": py_cmd,
+        "args": ["-X", "utf8", "${PLUGIN_ROOT}/scripts/agent_flow_server.py"],
+    }
+
     if cfg["harnesses"]["claude"]:
         servers["ext-claude"] = {
             "command": py_cmd,
@@ -304,11 +313,13 @@ def main() -> int:
             elif h == "claude":
                 server_lines.append(f"- `ext-claude`: Claude Code CLI (`claude_start`, `claude_send`, `claude_poll`, `claude_result`, `claude_info`) — default `{p_claude_norm['model']}` (`{p_claude_norm['effort']}`)")
                 alloc_lines.append(f"- **`ext-claude` [{role_tag}, weight={w}]**:")
+                alloc_lines.append("  - Research / Bulk survey tier: `haiku` (Haiku 5.5, effort `low`) for large-scale information gathering, multi-file surveys, and high-volume read-only exploration.")
                 alloc_lines.append(f"  - Normal/default tier: `{p_claude_norm['model']}` (effort `{p_claude_norm['effort']}`) for feature implementation, refactoring, tests, docs, and 1st-pass review.")
                 alloc_lines.append(f"  - Hard/architect tier: `{p_claude_hard['model']}` (effort `{p_claude_hard['effort']}`) for architecture design, multi-module root-cause debugging, and precision reviews.")
                 skill_sections.append(
                     f"### `ext-claude` ({role_tag})\n"
                     "- Tools: `claude_start`, `claude_send`, `claude_poll`, `claude_result`, `claude_cancel`, `claude_list`, `claude_info`.\n"
+                    "- Research/bulk survey tier (pass explicitly): `model=\"haiku\", effort=\"low\"` (Haiku 5.5).\n"
                     f"- Default tier (used when `model`/`effort` omitted): `{p_claude_norm['model']}` (`{p_claude_norm['effort']}`).\n"
                     f"- Hard/architect tier (pass explicitly): `model=\"{p_claude_hard['model']}\", effort=\"{p_claude_hard['effort']}\"`.\n"
                     "- Flow: `claude_start(workspacePath, task, wait=true/false)` -> `claude_send(sessionId, task)`.\n"
@@ -347,7 +358,9 @@ def main() -> int:
             + "\n- **Main agent (Antigravity)**: Handle simple file reads, small localized edits, and direct shell checks yourself rather than spawning a subagent.\n\n"
             "## Quota Exhaustion / Fallback Order\n"
             "- Escalate within the active harness first (normal tier -> hard tier).\n"
-            f"- If a harness is rate-limited or unavailable, fall back along: {fallback_chain} -> Antigravity direct execution.\n"
+            f"- If a harness is rate-limited or unavailable, fall back along: {fallback_chain} -> Antigravity direct execution.\n\n"
+            "## Agent Flow Templates (`agent-flow`)\n"
+            "- When the user mentions a saved flow template name in chat (e.g., `\"구현-크로스리뷰 플로우로 진행해줘\"`), call `get_agent_flow(name)` (or `list_agent_flows` to match) on `agent-flow`, then execute the returned `stages` in topological order using the specified `harness`, `model`, `effort`, `isolatedWorktree`, and `prompt`, passing prior stage outputs/diffs to downstream nodes.\n"
         )
 
         subagent_skill = (
@@ -360,7 +373,9 @@ def main() -> int:
             + "\n".join(skill_sections)
             + "\n## Fallback & Escalation\n"
             "1. Start normal tasks on the harness's normal tier; escalate to its hard tier on complex architecture, RCA, or failure.\n"
-            f"2. If the primary harness is rate-limited, fall back in order: {fallback_chain} -> direct Antigravity execution.\n"
+            f"2. If the primary harness is rate-limited, fall back in order: {fallback_chain} -> direct Antigravity execution.\n\n"
+            "## Named Agent Flow Templates (`agent-flow`)\n"
+            "- When the user references a named flow template, fetch it with `get_agent_flow(name)` (or `list_agent_flows`), and orchestrate each stage in `stages` sequentially while running nodes within the same stage in parallel, forwarding prior stage summaries/diffs to dependent nodes.\n"
         )
 
     rules_parts = []

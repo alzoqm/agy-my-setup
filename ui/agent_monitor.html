@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Monitor</title>
+  <style>
+    :root {
+      --bg: var(--color-background-primary, #0f1117);
+      --bg-card: var(--color-background-secondary, #181b23);
+      --bg-muted: var(--color-background-tertiary, #222632);
+      --text: var(--color-text-primary, #eef1f7);
+      --text-dim: var(--color-text-secondary, #9aa3b2);
+      --border: var(--color-border-primary, #2b3140);
+      --accent: var(--color-ring-primary, #60a5fa);
+      --ok: var(--color-text-success, #34d399);
+      --warn: var(--color-text-warning, #fbbf24);
+      --err: var(--color-text-danger, #f87171);
+      --font: var(--font-sans, system-ui, -apple-system, sans-serif);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .title { font-size: 14px; font-weight: 700; }
+    .controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    select, button {
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    select { max-width: 240px; }
+    button.active {
+      background: var(--accent);
+      color: #0b1020;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    .stats {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .pill {
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .pill.active {
+      border-color: var(--accent);
+      background: var(--bg-muted);
+      font-weight: 600;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    @media (min-width: 680px) {
+      .layout { grid-template-columns: 5fr 7fr; }
+    }
+    .list { display: flex; flex-direction: column; gap: 6px; max-height: 72vh; overflow-y: auto; }
+    .item {
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      width: 100%;
+    }
+    .item.selected {
+      border-color: var(--accent);
+      background: var(--bg-muted);
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .dim { color: var(--text-dim); }
+    .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .b-blocked { background: rgba(251,146,60,0.28); color: #fdba74; border: 1px solid rgba(251,146,60,0.5); }
+    .b-working, .b-starting { background: rgba(96,165,250,0.2); color: #93c5fd; }
+    .b-done { background: rgba(52,211,153,0.2); color: #6ee7b7; }
+    .b-failed { background: rgba(248,113,113,0.2); color: #fca5a5; }
+    .b-cancelled, .b-stale { background: rgba(251,191,36,0.2); color: #fcd34d; }
+    .warn-box {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(251,146,60,0.12);
+      border: 1px solid rgba(251,146,60,0.45);
+      color: #fdba74;
+      font-size: 11px;
+    }
+    button.danger {
+      border-color: rgba(248,113,113,0.5);
+      color: #fca5a5;
+    }
+    .branch-tag {
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 10px;
+      color: var(--accent);
+    }
+    .diff-line-add { color: #6ee7b7; }
+    .diff-line-del { color: #fca5a5; }
+    .diff-line-hunk { color: #93c5fd; }
+    .detail {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sec-lbl { font-size: 11px; font-weight: 600; color: var(--text-dim); margin-bottom: 2px; }
+    pre {
+      margin: 0;
+      padding: 8px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .empty {
+      padding: 24px;
+      text-align: center;
+      color: var(--text-dim);
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">Agent Monitor</div>
+      <div class="dim" id="regInfo">ext-claude · ext-codex 통합 세션 관제</div>
+    </div>
+    <div class="controls">
+      <select id="convSelect" title="호출한 Antigravity 대화 세션 필터">
+        <option value="all">모든 Antigravity 대화</option>
+      </select>
+      <button id="autoBtn" class="active">자동 갱신 ON (2s)</button>
+      <button id="refreshBtn">새로고침</button>
+      <button id="clearBtn" title="완료/실패/취소/stale 세션 정리">종료 세션 정리</button>
+    </div>
+  </div>
+
+  <div class="stats" id="filterBar"></div>
+  <div id="content"></div>
+
+  <script>
+    let rpcId = 1;
+    const pending = new Map();
+    let currentData = null;
+    let selectedKey = null;
+    let stateFilter = "all";
+    let convFilter = "all";
+    let autoRefresh = true;
+    let logLines = null;
+    let diffResult = null;
+    let hostCaps = {};
+
+    function postRpc(method, params) {
+      const id = rpcId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+      });
+    }
+
+    function applyTheme(ctx) {
+      const vars = ctx?.styles?.variables;
+      if (!vars) return;
+      const root = document.documentElement;
+      for (const [k, v] of Object.entries(vars)) {
+        root.style.setProperty(k, v);
+      }
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    }
+
+    function fmtFiles(cf) {
+      if (!cf) return "없음";
+      if (Array.isArray(cf)) return cf.length ? cf.join(", ") : "없음";
+      if (typeof cf === "object") {
+        const parts = [];
+        for (const k of ["added", "modified", "deleted"]) {
+          if (Array.isArray(cf[k]) && cf[k].length) parts.push(`${k}: ${cf[k].join(", ")}`);
+        }
+        return parts.length ? parts.join(" | ") : "없음";
+      }
+      return String(cf);
+    }
+
+    function render() {
+      if (!currentData) return;
+      const convSel = document.getElementById("convSelect");
+      const convs = currentData.conversations || [];
+      convSel.innerHTML = `<option value="all">모든 Antigravity 대화 (${convs.length})</option>` +
+        convs.map(cv => `<option value="${esc(cv.id)}">${esc(cv.title)} (${esc(cv.id.slice(0, 8))})</option>`).join("");
+      if ([...convSel.options].some(o => o.value === convFilter)) convSel.value = convFilter;
+      else convFilter = "all";
+
+      const allRaw = currentData.sessions || [];
+      const all = convFilter === "all" ? allRaw : allRaw.filter(s => s.callerConversationId === convFilter);
+
+      const c = {
+        total: all.length,
+        blocked: all.filter(s => s.state === "blocked").length,
+        working: all.filter(s => s.state === "working" || s.state === "starting").length,
+        done: all.filter(s => s.state === "done").length,
+        failed: all.filter(s => s.state === "failed").length,
+        stale: all.filter(s => s.state === "stale").length,
+      };
+      const filters = [
+        ["all", `전체 (${c.total})`],
+        ["blocked", `Blocked (${c.blocked})`],
+        ["working", `Working (${c.working})`],
+        ["done", `Done (${c.done})`],
+        ["failed", `Failed (${c.failed})`],
+        ["stale", `Stale (${c.stale})`],
+      ];
+      document.getElementById("filterBar").innerHTML = filters.map(([k, lbl]) =>
+        `<span class="pill ${stateFilter === k ? "active" : ""}" data-f="${k}">${lbl}</span>`
+      ).join("");
+      document.querySelectorAll("#filterBar .pill").forEach(el => {
+        el.addEventListener("click", () => {
+          stateFilter = el.dataset.f;
+          render();
+        });
+      });
+
+      const list = stateFilter === "all"
+        ? all
+        : stateFilter === "working"
+          ? all.filter(s => s.state === "working" || s.state === "starting")
+          : all.filter(s => s.state === stateFilter);
+
+      const content = document.getElementById("content");
+      if (!list.length) {
+        content.innerHTML = `<div class="empty">표시할 에이전트 세션이 없습니다.<br><span class="dim">ext-claude 또는 ext-codex 작업이 시작되면 자동으로 여기에 나타납니다.</span></div>`;
+        return;
+      }
+
+      if (!list.find(s => `${s.harness}:${s.jobId}` === selectedKey)) {
+        selectedKey = `${list[0].harness}:${list[0].jobId}`;
+        logLines = null;
+        diffResult = null;
+      }
+
+      const sel = list.find(s => `${s.harness}:${s.jobId}` === selectedKey) || list[0];
+      const listHtml = list.map(s => {
+        const key = `${s.harness}:${s.jobId}`;
+        return `
+          <button class="item ${key === selectedKey ? "selected" : ""}" data-key="${esc(key)}">
+            <div class="row">
+              <span class="mono"><strong>${esc(s.harness)}</strong> <span class="dim">· ${esc(s.jobId)}</span></span>
+              <span class="badge b-${esc(s.state)}">${esc(s.state)}</span>
+            </div>
+            <div class="truncate" style="margin-top:3px;">${esc(s.task || "(작업 설명 없음)")}</div>
+            <div class="row dim mono" style="font-size:10px;margin-top:3px;">
+              <span class="truncate">대화: ${esc(s.callerConversationTitle || "unknown")}</span>
+              <span>${esc(s.elapsedSec)}s</span>
+            </div>
+            <div class="row dim mono" style="font-size:10px;margin-top:2px;">
+              <span>${esc(s.model)}${s.effort ? ` (${esc(s.effort)})` : ""}</span>
+              <span>${s.worktreeBranch ? `<span class="branch-tag">${esc(s.worktreeBranch)}</span>` : esc(s.callerConversationId ? s.callerConversationId.slice(0, 8) : "-")}</span>
+            </div>
+          </button>
+        `;
+      }).join("");
+
+      const detailHtml = `
+        <div class="detail">
+          <div class="row" style="border-bottom:1px solid var(--border);padding-bottom:6px;">
+            <div>
+              <strong class="mono">${esc(sel.harness)} · ${esc(sel.jobId)}</strong>
+              <div class="dim mono" style="font-size:10px;">호출 대화: ${esc(sel.callerConversationTitle || "unknown")} (${esc(sel.callerConversationId ? sel.callerConversationId.slice(0, 8) : "-")})</div>
+              <div class="dim mono" style="font-size:10px;">sessionId: ${esc(sel.sessionId || "pending")} · ${esc(sel.model)}</div>
+            </div>
+            <span class="badge b-${esc(sel.state)}">${esc(sel.state)}</span>
+          </div>
+          <div>
+            <div class="sec-lbl">할당된 작업 (Assigned Task)</div>
+            <div>${esc(sel.task)}</div>
+          </div>
+          ${sel.state === "blocked" ? `<div class="warn-box"><strong>[BLOCKED]</strong> ${esc(sel.blockReason || "승인 또는 사용자 입력 대기 중 · send 가드 활성화됨")}</div>` : ""}
+          <div>
+            <div class="sec-lbl">작업 경로 &amp; 상태 판정 근거 (explain)</div>
+            <div class="mono dim" style="font-size:11px;">cwd: ${esc(sel.cwd)} ${sel.worktreeBranch ? `<span class="branch-tag">${esc(sel.worktreeBranch)}${sel.worktreePath ? " · isolated" : ""}</span>` : ""}</div>
+            <div class="mono" style="font-size:11px;margin-top:2px;">${esc(sel.explain)}</div>
+          </div>
+          <div>
+            <div class="sec-lbl">최근 메시지 / 진행 출력</div>
+            <pre>${esc(sel.lastMessage || "(출력 대기 중)")}</pre>
+          </div>
+          <div class="row" style="font-size:11px;flex-wrap:wrap;">
+            <span class="dim">변경 파일: <span class="mono">${esc(fmtFiles(sel.changedFiles))}</span></span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${["working", "starting", "blocked"].includes(sel.state) ? `<button id="cancelJobBtn" class="danger">작업 중지</button>` : ""}
+              ${sel.worktreePath && !["working", "starting", "blocked"].includes(sel.state) ? `<button id="cleanupWtBtn">Worktree 정리</button>` : ""}
+              <button id="loadDiffBtn">Diff 보기</button>
+              <button id="loadLogBtn">최근 로그 보기</button>
+            </div>
+          </div>
+          ${sel.errors && sel.errors.length ? `<div><div class="sec-lbl" style="color:var(--err);">에러</div><pre>${esc(sel.errors.join("\n"))}</pre></div>` : ""}
+          ${diffResult !== null ? `
+            <div>
+              <div class="row" style="margin-bottom:4px;">
+                <span class="sec-lbl" style="margin:0;">Git Diff (${esc(diffResult.branch || "-")})</span>
+                ${hostCaps?.message && diffResult.diff ? `<button id="sendCodexBtn">Codex 리뷰 요청</button>` : ""}
+              </div>
+              <pre>${diffResult.error ? esc(diffResult.error) : (diffResult.diff ? diffResult.diff.split("\n").map(ln => {
+                if (ln.startsWith("+") && !ln.startsWith("+++")) return `<span class="diff-line-add">${esc(ln)}</span>`;
+                if (ln.startsWith("-") && !ln.startsWith("---")) return `<span class="diff-line-del">${esc(ln)}</span>`;
+                if (ln.startsWith("@@")) return `<span class="diff-line-hunk">${esc(ln)}</span>`;
+                return esc(ln);
+              }).join("\n") : (diffResult.status ? "Untracked/Status:\n" + esc(diffResult.status) : "(변경 사항 없음)"))}</pre>
+            </div>
+          ` : ""}
+          ${logLines !== null ? `<div><div class="sec-lbl">JSONL 로그 꼬리 (${logLines.length}줄)</div><pre>${esc(logLines.join("\n") || "(비어 있음)")}</pre></div>` : ""}
+        </div>
+      `;
+
+      content.innerHTML = `<div class="layout"><div class="list">${listHtml}</div><div>${detailHtml}</div></div>`;
+
+      content.querySelectorAll(".item").forEach(btn => {
+        btn.addEventListener("click", () => {
+          selectedKey = btn.dataset.key;
+          logLines = null;
+          diffResult = null;
+          render();
+        });
+      });
+
+      const cancelBtn = document.getElementById("cancelJobBtn");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", async () => {
+          try {
+            const res = await postRpc("tools/call", {
+              name: "cancel_agent_job",
+              arguments: { harness: sel.harness, jobId: sel.jobId },
+            });
+            if (res?.structuredContent) {
+              currentData = res.structuredContent;
+              render();
+            }
+            if (hostCaps?.message) {
+              const taskPreview = (sel.task || "").replace(/\s+/g, " ").slice(0, 80);
+              await postRpc("ui/message", {
+                role: "user",
+                content: [{
+                  type: "text",
+                  text: `[Agent Monitor 알림] 사용자가 ${sel.harness} 작업(${sel.jobId}, 대화: ${sel.callerConversationTitle || "unknown"})을 중지했습니다. (작업: ${taskPreview})`,
+                }],
+              });
+            }
+          } catch (e) {}
+        });
+      }
+
+      const diffBtn = document.getElementById("loadDiffBtn");
+      if (diffBtn) {
+        diffBtn.addEventListener("click", async () => {
+          try {
+            const res = await postRpc("tools/call", {
+              name: "get_agent_diff",
+              arguments: { harness: sel.harness, jobId: sel.jobId },
+            });
+            diffResult = res?.structuredContent || { error: "Failed to load diff" };
+            render();
+          } catch (e) {}
+        });
+      }
+
+      const wtBtn = document.getElementById("cleanupWtBtn");
+      if (wtBtn) {
+        wtBtn.addEventListener("click", async () => {
+          try {
+            const res = await postRpc("tools/call", {
+              name: "cleanup_agent_worktree",
+              arguments: { harness: sel.harness, jobId: sel.jobId },
+            });
+            if (res?.structuredContent) {
+              currentData = res.structuredContent;
+              render();
+            }
+          } catch (e) {}
+        });
+      }
+
+      const codexBtn = document.getElementById("sendCodexBtn");
+      if (codexBtn) {
+        codexBtn.addEventListener("click", async () => {
+          try {
+            await postRpc("ui/message", {
+              role: "user",
+              content: [{
+                type: "text",
+                text: `[Agent Monitor 리뷰 요청] ${sel.harness} 작업(${sel.jobId}, 경로: ${sel.cwd}, 브랜치: ${sel.worktreeBranch || "-"})의 변경사항을 ext-codex(gpt-6.2-sol)로 리뷰해줘.`,
+              }],
+            });
+          } catch (e) {}
+        });
+      }
+
+      const logBtn = document.getElementById("loadLogBtn");
+      if (logBtn) {
+        logBtn.addEventListener("click", async () => {
+          try {
+            const res = await postRpc("tools/call", {
+              name: "read_agent_log",
+              arguments: { harness: sel.harness, jobId: sel.jobId, maxLines: 60 },
+            });
+            logLines = res?.structuredContent?.lines || [];
+            render();
+          } catch (e) {}
+        });
+      }
+    }
+
+    async function refresh() {
+      try {
+        const res = await postRpc("tools/call", {
+          name: "refresh_agent_monitor",
+          arguments: { limit: 50 },
+        });
+        if (res?.structuredContent) {
+          currentData = res.structuredContent;
+          render();
+        }
+      } catch (e) {}
+    }
+
+    document.getElementById("convSelect").addEventListener("change", (e) => {
+      convFilter = e.target.value;
+      render();
+    });
+    document.getElementById("refreshBtn").addEventListener("click", refresh);
+    document.getElementById("clearBtn").addEventListener("click", async () => {
+      try {
+        const res = await postRpc("tools/call", { name: "clear_agent_sessions", arguments: {} });
+        if (res?.structuredContent) {
+          currentData = res.structuredContent;
+          render();
+        }
+      } catch (e) {}
+    });
+    document.getElementById("autoBtn").addEventListener("click", (e) => {
+      autoRefresh = !autoRefresh;
+      e.target.textContent = autoRefresh ? "자동 갱신 ON (2s)" : "자동 갱신 OFF";
+      e.target.classList.toggle("active", autoRefresh);
+    });
+
+    window.addEventListener("message", (ev) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(msg.error);
+        else resolve(msg.result);
+        return;
+      }
+      if (msg.method === "ui/notifications/tool-result" && msg.params?.structuredContent) {
+        currentData = msg.params.structuredContent;
+        render();
+      } else if (msg.method === "ui/notifications/host-context-changed") {
+        applyTheme(msg.params);
+      }
+    });
+
+    setInterval(() => {
+      if (autoRefresh) refresh();
+    }, 2000);
+
+    (async function init() {
+      try {
+        const initRes = await postRpc("ui/initialize", {
+          appInfo: { name: "Agent Monitor", version: "1.0.0" },
+          appCapabilities: {},
+          protocolVersion: "2025-06-18",
+        });
+        window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
+        if (initRes?.hostCapabilities) hostCaps = initRes.hostCapabilities;
+        if (initRes?.hostContext) applyTheme(initRes.hostContext);
+        refresh();
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>
