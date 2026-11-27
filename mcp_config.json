@@ -52,7 +52,7 @@
         "${PLUGIN_ROOT}/scripts/codex_workers_server.py"
       ],
       "env": {
-        "CODEX_WORKER_MODEL": "gpt-6-sol",
+        "CODEX_WORKER_MODEL": "gpt-6.2-sol",
         "CODEX_WORKER_EFFORT": "medium"
       }
     }

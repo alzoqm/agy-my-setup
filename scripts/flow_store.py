@@ -15,7 +15,7 @@ AGENT_CATALOG = [
     {"id": "claude-fable", "harness": "ext-claude", "model": "fable", "effort": "high", "label": "Claude Fable 5.2 (high)", "role": "시스템 설계 · 아키텍처"},
     {"id": "claude-sonnet", "harness": "ext-claude", "model": "sonnet", "effort": "medium", "label": "Claude Sonnet 5.5 (medium)", "role": "기본 구현 · 리팩토링 · 테스트"},
     {"id": "claude-opus", "harness": "ext-claude", "model": "opus", "effort": "high", "label": "Claude Opus 5.5 (high)", "role": "고난도 알고리즘 · 디버깅"},
-    {"id": "codex-sol", "harness": "ext-codex", "model": "gpt-6-sol", "effort": "medium", "label": "Codex GPT-6-Sol (medium)", "role": "독립 코드/설계 리뷰 · 검증"},
+    {"id": "codex-sol", "harness": "ext-codex", "model": "gpt-6.2-sol", "effort": "medium", "label": "Codex GPT-6.2-Sol (medium)", "role": "독립 코드/설계 리뷰 · 검증"},
     {"id": "codex-luna", "harness": "ext-codex", "model": "gpt-6-luna", "effort": "medium", "label": "Codex GPT-6-Luna (medium)", "role": "이미지 · 에셋 생성"},
 ]
 

@@ -92,7 +92,7 @@ def main() -> int:
         "models": {
             "dsh": {"normal": "muse-spark-1.3-contributor:medium", "hard": "deepseek-v4.1-flash:high"},
             "claude": {"normal": "sonnet:medium", "hard": "opus:high"},
-            "codex": {"normal": "gpt-6-sol:medium", "hard": "gpt-6-sol:high", "asset": "gpt-6-luna:medium"},
+            "codex": {"normal": "gpt-6.2-sol:medium", "hard": "gpt-6.2-sol:high", "asset": "gpt-6-luna:medium"},
         },
     }
 
@@ -213,8 +213,8 @@ def main() -> int:
 
     p_claude_norm = split_pair(cfg["models"]["claude"]["normal"], "sonnet", "medium")
     p_claude_hard = split_pair(cfg["models"]["claude"]["hard"], "opus", "high")
-    p_codex_norm = split_pair(cfg["models"]["codex"]["normal"], "gpt-6-sol", "medium")
-    p_codex_hard = split_pair(cfg["models"]["codex"]["hard"], "gpt-6-sol", "high")
+    p_codex_norm = split_pair(cfg["models"]["codex"]["normal"], "gpt-6.2-sol", "medium")
+    p_codex_hard = split_pair(cfg["models"]["codex"]["hard"], "gpt-6.2-sol", "high")
     p_codex_asset = split_pair(cfg["models"]["codex"]["asset"], "gpt-6-luna", "medium")
     p_dsh_norm = split_pair(cfg["models"]["dsh"]["normal"], "muse-spark-1.3-contributor", "medium")
     p_dsh_hard = split_pair(cfg["models"]["dsh"]["hard"], "deepseek-v4.1-flash", "high")

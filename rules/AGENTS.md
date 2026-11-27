@@ -36,7 +36,7 @@ When answering visual, character, lore, product, architecture, algorithm, or com
 
 Enabled external subagent MCP servers on this machine (primary: `ext-claude`):
 - `ext-claude`: Claude Code CLI (`claude_start`, `claude_send`, `claude_poll`, `claude_result`, `claude_info`) — default `sonnet` (`medium`)
-- `ext-codex`: OpenAI Codex / GPT (`codex_start`, `codex_send`, `codex_poll`, `codex_result`, `codex_info`) — default `gpt-6-sol` (`medium`)
+- `ext-codex`: OpenAI Codex / GPT (`codex_start`, `codex_send`, `codex_poll`, `codex_result`, `codex_info`) — default `gpt-6.2-sol` (`medium`)
 
 ## Task Allocation & Model Tiers
 - **Planning (Antigravity)**:
@@ -47,7 +47,7 @@ Enabled external subagent MCP servers on this machine (primary: `ext-claude`):
   - **Normal/default tier**: `sonnet` (Sonnet 5.5, effort `medium`) for primary feature implementation, refactoring, tests, and docs.
   - **Hard/complex tier**: `opus` (Opus 5.5, effort `high`) for hard algorithms, multi-module root-cause debugging, and complex implementation.
 - **Reviewer (`ext-codex` [~20%, weight=2])**:
-  - **`ext-codex` (`gpt-6-sol`, effort `medium`)**: Dedicated code/design review and sandboxed verification (review handled by `ext-codex` only); asset generation: `gpt-6-luna` (effort `medium`).
+  - **`ext-codex` (`gpt-6.2-sol`, effort `medium`)**: Dedicated code/design review and sandboxed verification (review handled by `ext-codex` only); asset generation: `gpt-6-luna` (effort `medium`).
 
 ## Quota Exhaustion / Fallback Order
 - Escalate within the active harness first (normal tier -> hard tier).

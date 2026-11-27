@@ -20,9 +20,9 @@ Primary harness: **`ext-claude`** | Fallback order: `ext-claude` -> `ext-codex`
 
 ### `ext-codex` (Dedicated Reviewer / Specialist (~20%))
 - **`ext-codex` Tools**: `codex_start`, `codex_send`, `codex_poll`, `codex_result`, `codex_cancel`, `codex_list`, `codex_info`.
-- **Review tier (Codex only)**: `gpt-6-sol` (`reasoningEffort="medium"`) via `ext-codex` handles all code/design reviews and sandboxed verification.
+- **Review tier (Codex only)**: `gpt-6.2-sol` (`reasoningEffort="medium"`) via `ext-codex` handles all code/design reviews and sandboxed verification.
 - **Asset tier**: `gpt-6-luna` (`medium`).
-- Flow: `codex_start(workspacePath, task, model="gpt-6-sol", reasoningEffort="medium", wait=true/false)` -> `codex_send(threadId, task)`.
+- Flow: `codex_start(workspacePath, task, model="gpt-6.2-sol", reasoningEffort="medium", wait=true/false)` -> `codex_send(threadId, task)`.
 
 ## Fallback & Escalation
 1. Start normal tasks on the harness's normal tier; escalate to its hard tier on complex architecture, RCA, or failure.

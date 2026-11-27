@@ -11,12 +11,11 @@ import glob, json, os, shutil, subprocess, sys, threading, time, uuid
 import agent_registry
 
 SERVER = {"name": "codex-workers", "version": "1.1.0"}
-DEFAULT_MODEL = os.environ.get("CODEX_WORKER_MODEL", "gpt-6-sol")
+DEFAULT_MODEL = os.environ.get("CODEX_WORKER_MODEL", "gpt-6.2-sol")
 DEFAULT_EFFORT = os.environ.get("CODEX_WORKER_EFFORT", "medium")
 MODEL_ALIASES = {
-    "gpt-6.1-sol": "gpt-6-sol",
-    "gpt-6.2-sol": "gpt-6-sol",
-    "gpt-6.2-astra": "gpt-6-astra",
+    "gpt-6-sol": "gpt-6.2-sol",
+    "gpt-6.1-sol": "gpt-6.2-sol",
 }
 
 
@@ -339,7 +338,7 @@ TOOLS = [
          "workspacePath": {"type": "string", "description": "Absolute folder the worker operates in."},
          "task": {"type": "string", "description": "Full instructions for the worker."},
          "sandbox": {"type": "string", "enum": ["read-only", "workspace-write"], "default": "workspace-write"},
-         "model": {"type": "string", "description": "Optional Codex/GPT model override (e.g. gpt-6-sol, gpt-6-astra, gpt-6-luna)."},
+         "model": {"type": "string", "description": "Optional Codex/GPT model override (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6-luna)."},
          "reasoningEffort": {"type": "string", "description": "Reasoning effort (e.g. minimal, low, medium, high, xhigh, max, ultra)."},
          "wait": {"type": "boolean", "default": False},
          "waitMs": {"type": "number", "default": 600000},
