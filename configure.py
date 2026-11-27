@@ -92,7 +92,7 @@ def main() -> int:
         "models": {
             "dsh": {"normal": "muse-spark-1.3-contributor:medium", "hard": "deepseek-v4.1-flash:high"},
             "claude": {"normal": "sonnet:medium", "hard": "opus:high"},
-            "codex": {"normal": "gpt-6.2-sol:medium", "hard": "gpt-6.2-sol:high", "asset": "gpt-6-luna:medium"},
+            "codex": {"normal": "gpt-6-sol:medium", "hard": "gpt-6-sol:high", "asset": "gpt-6-luna:medium"},
         },
     }
 
@@ -213,8 +213,8 @@ def main() -> int:
 
     p_claude_norm = split_pair(cfg["models"]["claude"]["normal"], "sonnet", "medium")
     p_claude_hard = split_pair(cfg["models"]["claude"]["hard"], "opus", "high")
-    p_codex_norm = split_pair(cfg["models"]["codex"]["normal"], "gpt-6.2-sol", "medium")
-    p_codex_hard = split_pair(cfg["models"]["codex"]["hard"], "gpt-6.2-sol", "high")
+    p_codex_norm = split_pair(cfg["models"]["codex"]["normal"], "gpt-6-sol", "medium")
+    p_codex_hard = split_pair(cfg["models"]["codex"]["hard"], "gpt-6-sol", "high")
     p_codex_asset = split_pair(cfg["models"]["codex"]["asset"], "gpt-6-luna", "medium")
     p_dsh_norm = split_pair(cfg["models"]["dsh"]["normal"], "muse-spark-1.3-contributor", "medium")
     p_dsh_hard = split_pair(cfg["models"]["dsh"]["hard"], "deepseek-v4.1-flash", "high")
@@ -361,6 +361,7 @@ def main() -> int:
             f"- If a harness is rate-limited or unavailable, fall back along: {fallback_chain} -> Antigravity direct execution.\n\n"
             "## Agent Flow Templates (`agent-flow`)\n"
             "- When the user mentions a saved flow template name in chat (e.g., `\"구현-크로스리뷰 플로우로 진행해줘\"`), call `get_agent_flow(name)` (or `list_agent_flows` to match) on `agent-flow`, then execute the returned `stages` in topological order using the specified `harness`, `model`, `effort`, `isolatedWorktree`, and `prompt`, passing prior stage outputs/diffs to downstream nodes.\n"
+            "- **CRITICAL for `harness: \"antigravity\"` nodes (e.g., `agy-neon`)**: Do **NOT** execute `antigravity` flow nodes directly as the main orchestrator. Always spawn a dedicated subagent per node via `invoke_subagent(TypeName=\"self\", Role=<node label>, Prompt=<node prompt + upstream context>)` (launching multiple `invoke_subagent` calls in parallel when a stage has multiple `antigravity` nodes), and wait for their results before starting downstream stages.\n"
         )
 
         subagent_skill = (
@@ -376,6 +377,7 @@ def main() -> int:
             f"2. If the primary harness is rate-limited, fall back in order: {fallback_chain} -> direct Antigravity execution.\n\n"
             "## Named Agent Flow Templates (`agent-flow`)\n"
             "- When the user references a named flow template, fetch it with `get_agent_flow(name)` (or `list_agent_flows`), and orchestrate each stage in `stages` sequentially while running nodes within the same stage in parallel, forwarding prior stage summaries/diffs to dependent nodes.\n"
+            "- For any node with `harness: \"antigravity\"` (such as `agy-neon`), **never** execute it directly in the orchestrator turn; always spawn an independent subagent via `invoke_subagent(TypeName=\"self\", Role=<node label>, Prompt=<node prompt + context>)` in parallel for each node in that stage.\n"
         )
 
     rules_parts = []

@@ -36,7 +36,7 @@ When answering visual, character, lore, product, architecture, algorithm, or com
 
 Enabled external subagent MCP servers on this machine (primary: `ext-claude`):
 - `ext-claude`: Claude Code CLI (`claude_start`, `claude_send`, `claude_poll`, `claude_result`, `claude_info`) — default `sonnet` (`medium`)
-- `ext-codex`: OpenAI Codex / GPT (`codex_start`, `codex_send`, `codex_poll`, `codex_result`, `codex_info`) — default `gpt-6.2-sol` (`medium`)
+- `ext-codex`: OpenAI Codex / GPT (`codex_start`, `codex_send`, `codex_poll`, `codex_result`, `codex_info`) — default `gpt-6-sol` (`medium`)
 
 ## Task Allocation & Model Tiers
 - **Planning (Antigravity)**:
@@ -47,7 +47,7 @@ Enabled external subagent MCP servers on this machine (primary: `ext-claude`):
   - **Normal/default tier**: `sonnet` (Sonnet 5.5, effort `medium`) for primary feature implementation, refactoring, tests, and docs.
   - **Hard/complex tier**: `opus` (Opus 5.5, effort `high`) for hard algorithms, multi-module root-cause debugging, and complex implementation.
 - **Reviewer (`ext-codex` [~20%, weight=2])**:
-  - **`ext-codex` (`gpt-6.2-sol`, effort `medium`)**: Dedicated code/design review and sandboxed verification (review handled by `ext-codex` only); asset generation: `gpt-6-luna` (effort `medium`).
+  - **`ext-codex` (`gpt-6-sol`, effort `medium`)**: Dedicated code/design review and sandboxed verification (review handled by `ext-codex` only); asset generation: `gpt-6-luna` (effort `medium`).
 
 ## Quota Exhaustion / Fallback Order
 - Escalate within the active harness first (normal tier -> hard tier).
@@ -55,3 +55,4 @@ Enabled external subagent MCP servers on this machine (primary: `ext-claude`):
 
 ## Agent Flow Templates (`agent-flow`)
 - When the user mentions a saved flow template name in chat (e.g., `"구현-크로스리뷰 플로우로 진행해줘"`), call `get_agent_flow(name)` (or `list_agent_flows` to match) on `agent-flow`, then execute the returned `stages` in topological order using the specified `harness`, `model`, `effort`, `isolatedWorktree`, and `prompt`, passing prior stage outputs/diffs to downstream nodes.
+- **CRITICAL for `harness: "antigravity"` nodes (e.g., `agy-neon`)**: Do **NOT** execute `antigravity` flow nodes directly as the main orchestrator. Always spawn a dedicated subagent per node via `invoke_subagent(TypeName="self", Role=<node label>, Prompt=<node prompt + upstream context>)` (launching multiple `invoke_subagent` calls in parallel when a stage has multiple `antigravity` nodes), and wait for their results before starting downstream stages.

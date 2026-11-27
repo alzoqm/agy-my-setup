@@ -444,7 +444,7 @@
       try {
         await postRpc("ui/message", {
           role: "user",
-          content: [{ type: "text", text: `"${name}" 플로우 템플릿을 조회(get_agent_flow)해서 이 흐름대로 작업을 진행해줘.` }],
+          content: [{ type: "text", text: `"${name}" 플로우 템플릿을 조회(get_agent_flow)해서 이 흐름대로 작업을 진행해줘. 각 노드는 지정된 harness/subagent(antigravity 노드는 오케스트레이터가 직접 처리하지 말고 반드시 invoke_subagent(TypeName="self")로 병렬 실행)로 실행해줘.` }],
         });
         setStatus(`채팅으로 '${name}' 실행 요청을 보냈습니다.`);
       } catch (e) {}

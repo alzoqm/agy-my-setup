@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 AGENT_CATALOG = [
-    {"id": "agy-neon", "harness": "antigravity", "model": "gemini-4-neon", "effort": "medium", "label": "Antigravity (Neon)", "role": "기획 · 요구사항 정리 · 종합"},
+    {"id": "agy-neon", "harness": "antigravity", "subagentType": "self", "model": "gemini-4-neon", "effort": "medium", "label": "Antigravity (Neon)", "role": "기획 · 요구사항 정리 · 1차 탐색 (subagent)"},
     {"id": "claude-haiku", "harness": "ext-claude", "model": "haiku", "effort": "low", "label": "Claude Haiku 5.5 (low)", "role": "대규모 자료 조사 · 탐색"},
     {"id": "claude-fable", "harness": "ext-claude", "model": "fable", "effort": "high", "label": "Claude Fable 5.2 (high)", "role": "시스템 설계 · 아키텍처"},
     {"id": "claude-sonnet", "harness": "ext-claude", "model": "sonnet", "effort": "medium", "label": "Claude Sonnet 5.5 (medium)", "role": "기본 구현 · 리팩토링 · 테스트"},
     {"id": "claude-opus", "harness": "ext-claude", "model": "opus", "effort": "high", "label": "Claude Opus 5.5 (high)", "role": "고난도 알고리즘 · 디버깅"},
-    {"id": "codex-sol", "harness": "ext-codex", "model": "gpt-6.2-sol", "effort": "medium", "label": "Codex GPT-6.2-Sol (medium)", "role": "독립 코드/설계 리뷰 · 검증"},
+    {"id": "codex-sol", "harness": "ext-codex", "model": "gpt-6-sol", "effort": "medium", "label": "Codex GPT-6-Sol (medium)", "role": "독립 코드/설계 리뷰 · 검증"},
     {"id": "codex-luna", "harness": "ext-codex", "model": "gpt-6-luna", "effort": "medium", "label": "Codex GPT-6-Luna (medium)", "role": "이미지 · 에셋 생성"},
 ]
 
@@ -137,6 +137,9 @@ def compile_execution_plan(flow: dict[str, Any]) -> dict[str, Any]:
             nd["harness"] = nd.get("harness") or meta.get("harness", "ext-claude")
             nd["model"] = nd.get("model") or meta.get("model", "sonnet")
             nd["effort"] = nd.get("effort") or meta.get("effort", "medium")
+            if nd["harness"] == "antigravity":
+                nd["subagentType"] = nd.get("subagentType") or meta.get("subagentType", "self")
+                nd["executionHint"] = "MUST spawn an independent Antigravity subagent via invoke_subagent(TypeName='self', Role=node.label, Prompt=...) for each node; NEVER execute directly as the orchestrator."
             nd["dependsOn"] = preds.get(u, [])
             stage_nodes.append(nd)
             for v in adj[u]:

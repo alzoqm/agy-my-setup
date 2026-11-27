@@ -11,10 +11,19 @@ import glob, json, os, shutil, subprocess, sys, threading, time, uuid
 import agent_registry
 
 SERVER = {"name": "codex-workers", "version": "1.1.0"}
-# User rule (2026-11-15): the GPT worker runs gpt-6-luna at medium effort and is used ONLY for asset
-# generation (images etc.). Coding work goes to the dsh workers.
-DEFAULT_MODEL = os.environ.get("CODEX_WORKER_MODEL", "gpt-6.2-sol")
+DEFAULT_MODEL = os.environ.get("CODEX_WORKER_MODEL", "gpt-6-sol")
 DEFAULT_EFFORT = os.environ.get("CODEX_WORKER_EFFORT", "medium")
+MODEL_ALIASES = {
+    "gpt-6.1-sol": "gpt-6-sol",
+    "gpt-6.2-sol": "gpt-6-sol",
+    "gpt-6.2-astra": "gpt-6-astra",
+}
+
+
+def normalize_model(model):
+    if not model:
+        return model
+    return MODEL_ALIASES.get(model, model)
 HOME = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("PLUGIN_DATA") or HOME
 JOBDIR = os.path.join(DATA_DIR, "jobs")
@@ -115,7 +124,7 @@ def summarize(item):
 class Job:
     def __init__(self, cwd, prompt, sandbox, model, effort, thread_id=None, caller_conv_id=None, caller_conv_title=None, job_id=None, worktree_path=None, worktree_branch=None, base_repo_path=None):
         self.id = job_id or uuid.uuid4().hex[:12]
-        self.cwd, self.prompt, self.sandbox, self.model, self.effort = cwd, prompt, sandbox, model, effort
+        self.cwd, self.prompt, self.sandbox, self.model, self.effort = cwd, prompt, sandbox, normalize_model(model or DEFAULT_MODEL), effort
         self.thread_id = thread_id
         self.caller_conv_id, self.caller_conv_title = agent_registry.resolve_caller_conversation(caller_conv_id, caller_conv_title)
         self.worktree_path = worktree_path or ""
@@ -330,7 +339,7 @@ TOOLS = [
          "workspacePath": {"type": "string", "description": "Absolute folder the worker operates in."},
          "task": {"type": "string", "description": "Full instructions for the worker."},
          "sandbox": {"type": "string", "enum": ["read-only", "workspace-write"], "default": "workspace-write"},
-         "model": {"type": "string", "description": "Optional Codex/GPT model override (e.g. gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna)."},
+         "model": {"type": "string", "description": "Optional Codex/GPT model override (e.g. gpt-6-sol, gpt-6-astra, gpt-6-luna)."},
          "reasoningEffort": {"type": "string", "description": "Reasoning effort (e.g. minimal, low, medium, high, xhigh, max, ultra)."},
          "wait": {"type": "boolean", "default": False},
          "waitMs": {"type": "number", "default": 600000},
