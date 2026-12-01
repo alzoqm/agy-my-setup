@@ -278,6 +278,48 @@ def list_sessions(limit: int = 50) -> list[dict[str, Any]]:
     return items[:limit]
 
 
+def group_agents(sessions: list[dict[str, Any]], history_limit: int = 10) -> list[dict[str, Any]]:
+    """Group job sessions by agent identity (harness + sessionId/threadId, fallback jobId) with recent history."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for s in sessions:
+        harness = s.get("harness") or "unknown"
+        sid = (s.get("sessionId") or "").strip()
+        jid = s.get("jobId") or ""
+        key = f"{harness}:s:{sid}" if sid else f"{harness}:j:{jid}"
+        groups.setdefault(key, []).append(s)
+
+    agents: list[dict[str, Any]] = []
+    for key, jobs in groups.items():
+        jobs.sort(key=lambda x: (0 if x.get("state") == "blocked" else 1, -float(x.get("updatedAt") or 0)))
+        latest = dict(jobs[0])
+        recent = jobs[:max(1, history_limit)]
+        latest["agentKey"] = key
+        latest["historyCount"] = len(jobs)
+        latest["history"] = [
+            {
+                "jobId": j.get("jobId"),
+                "state": j.get("state"),
+                "task": j.get("task") or "",
+                "lastMessage": j.get("lastMessage") or "",
+                "startedAt": j.get("startedAt"),
+                "endedAt": j.get("endedAt"),
+                "updatedAt": j.get("updatedAt"),
+                "elapsedSec": j.get("elapsedSec"),
+                "changedFiles": j.get("changedFiles"),
+                "errors": j.get("errors") or [],
+                "explain": j.get("explain") or "",
+                "logPath": j.get("logPath") or "",
+                "model": j.get("model") or "",
+                "effort": j.get("effort") or "",
+            }
+            for j in recent
+        ]
+        agents.append(latest)
+
+    agents.sort(key=lambda x: (0 if x.get("state") == "blocked" else 1, -float(x.get("updatedAt") or 0)))
+    return agents
+
+
 def find_latest_by_session(harness: str, session_id: str) -> dict[str, Any] | None:
     """Find the most recent recorded job for a given harness + sessionId/threadId."""
     if not session_id:

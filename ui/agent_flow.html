@@ -63,6 +63,8 @@
     .tb-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
     .tb-btn { padding: 3px 7px; font-size: 11px; border-radius: 5px; background: var(--bg); }
     .tb-btn:hover { border-color: var(--accent); }
+    .tb-btn.active-handoff { border-color: var(--accent); background: rgba(96,165,250,0.18); color: #93c5fd; font-weight: 700; }
+    .tb-btn.active-feedback { border-color: var(--warn); background: rgba(251,191,36,0.18); color: #fde68a; font-weight: 700; }
     .tb-label { font-size: 10px; color: var(--text-dim); }
     .tb-val { font-size: 11px; font-weight: 600; min-width: 38px; text-align: center; }
 
@@ -90,6 +92,8 @@
       display: flex; flex-direction: column; justify-content: space-between;
     }
     .node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(96,165,250,0.25); }
+    .node.orchestrator { border-color: rgba(52,211,153,0.65); background: linear-gradient(180deg, rgba(52,211,153,0.09), var(--bg)); }
+    .node.orchestrator .step-badge { background: rgba(52,211,153,0.2); color: #6ee7b7; }
     .node.connecting-src { border-color: var(--warn); }
     .node-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 3px; }
     .step-badge {
@@ -132,7 +136,7 @@
 
   <div id="banner" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
     <span id="statusText" class="status-msg">블록을 추가하고 '연결' 버튼으로 화살표를 이어 플로우를 구성하세요.</span>
-    <span class="mono" style="font-size:10px;color:var(--text-dim);">화살표 클릭 삭제 · Ctrl/Cmd+휠 줌 · 빈 배경 드래그 이동 · 블록 우하단 ↘ 크기 조절</span>
+    <span class="mono" style="font-size:10px;color:var(--text-dim);">화살표 클릭 편집/삭제 · 작업전달(실선) / 피드백(점선) · Ctrl/Cmd+휠 줌 · 빈 배경 드래그 이동</span>
   </div>
 
   <div class="workspace">
@@ -149,6 +153,11 @@
 
     <div class="main-col">
       <div class="canvas-toolbar">
+        <div class="tb-group">
+          <span class="tb-label">연결 타입</span>
+          <button class="tb-btn active-handoff" id="modeHandoffBtn" title="정방향 작업전달 화살표 (실선)">작업전달 →</button>
+          <button class="tb-btn" id="modeFeedbackBtn" title="역방향 피드백/재작업 루프 화살표 (점선)">피드백 ↺</button>
+        </div>
         <div class="tb-group">
           <span class="tb-label">줌</span>
           <button class="tb-btn" id="zoomOutBtn" title="축소">－</button>
@@ -173,6 +182,9 @@
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"></path>
                 </marker>
+                <marker id="arrow-feedback" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"></path>
+                </marker>
               </defs>
             </svg>
             <div id="nodesLayer"></div>
@@ -192,8 +204,50 @@
     let flows = [];
     let cur = { name: "", description: "", nodes: [], edges: [] };
     let selectedNodeId = null;
+    let selectedEdgeId = null;
     let connectFromId = null;
+    let connectEdgeType = "handoff";
     let dragState = null;
+
+    function createDefaultOrchestratorFlow() {
+      return {
+        name: "",
+        description: "",
+        nodes: [
+          {
+            id: "nstart",
+            agent: "orchestrator-start",
+            label: "Orchestrator · 시작",
+            effort: "medium",
+            prompt: "사용자 요청과 작업 범위를 분석하고, 각 단계 워커에게 명확한 목표·입력·완료 기준을 분배하라.",
+            isolatedWorktree: false,
+            x: 30,
+            y: 150,
+            w: defaultNodeW,
+            h: DEFAULT_NODE_H,
+          },
+          {
+            id: "nend",
+            agent: "orchestrator-end",
+            label: "Orchestrator · 종료",
+            effort: "medium",
+            prompt: "모든 단계 결과와 피드백 루프 처리 내역을 종합해 최종 결과를 검증하고 사용자에게 간결하게 보고하라.",
+            isolatedWorktree: false,
+            x: 700,
+            y: 150,
+            w: defaultNodeW,
+            h: DEFAULT_NODE_H,
+          },
+        ],
+        edges: [],
+      };
+    }
+
+    function setConnectEdgeType(t) {
+      connectEdgeType = t === "feedback" ? "feedback" : "handoff";
+      document.getElementById("modeHandoffBtn").className = "tb-btn" + (connectEdgeType === "handoff" ? " active-handoff" : "");
+      document.getElementById("modeFeedbackBtn").className = "tb-btn" + (connectEdgeType === "feedback" ? " active-feedback" : "");
+    }
     let resizeState = null;
     let panState = null;
 
@@ -308,6 +362,7 @@
       const adj = {};
       nodes.forEach(n => { indeg[n.id] = 0; adj[n.id] = []; });
       edges.forEach(e => {
+        if ((e.type || "handoff") === "feedback") return;
         if (ids.has(e.from) && ids.has(e.to) && e.from !== e.to) {
           adj[e.from].push(e.to);
           indeg[e.to]++;
@@ -333,10 +388,11 @@
     }
 
     function loadFlow(fl) {
-      cur = JSON.parse(JSON.stringify(fl || { name: "", description: "", nodes: [], edges: [] }));
+      cur = JSON.parse(JSON.stringify(fl || createDefaultOrchestratorFlow()));
       document.getElementById("flowName").value = cur.name || "";
       document.getElementById("flowDesc").value = cur.description || "";
       selectedNodeId = cur.nodes[0]?.id || null;
+      selectedEdgeId = null;
       connectFromId = null;
       renderAll();
     }
@@ -378,6 +434,9 @@
           effort: meta.effort || "medium",
           prompt: `${meta.role} 역할을 수행하라.`,
           isolatedWorktree: meta.id === "claude-sonnet" || meta.id === "claude-opus",
+          minCount: 1,
+          maxCount: 1,
+          scalingHint: "",
           x: baseX + offset * 2,
           y: baseY + offset,
           w: defaultNodeW,
@@ -400,16 +459,40 @@
         const a = cur.nodes.find(n => n.id === e.from);
         const b = cur.nodes.find(n => n.id === e.to);
         if (!a || !b) return "";
-        const x1 = (a.x || 0) + getNodeW(a);
-        const y1 = (a.y || 0) + getNodeH(a) / 2;
-        const x2 = (b.x || 0);
-        const y2 = (b.y || 0) + getNodeH(b) / 2;
-        const dx = Math.max(45, Math.abs(x2 - x1) * 0.5);
-        const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        const isFb = (e.type || "handoff") === "feedback";
+        const isSel = e.id === selectedEdgeId;
+        let d, lx, ly;
+        if (isFb) {
+          const x1 = (a.x || 0) + getNodeW(a) / 2;
+          const y1 = (a.y || 0) + getNodeH(a);
+          const x2 = (b.x || 0) + getNodeW(b) / 2;
+          const y2 = (b.y || 0) + getNodeH(b);
+          const arcY = Math.max(y1, y2) + 56;
+          d = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+          lx = (x1 + x2) / 2;
+          ly = arcY - 10;
+        } else {
+          const x1 = (a.x || 0) + getNodeW(a);
+          const y1 = (a.y || 0) + getNodeH(a) / 2;
+          const x2 = (b.x || 0);
+          const y2 = (b.y || 0) + getNodeH(b) / 2;
+          const dx = Math.max(45, Math.abs(x2 - x1) * 0.5);
+          d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+          lx = (x1 + x2) / 2;
+          ly = (y1 + y2) / 2 - 6;
+        }
+        const stroke = isFb ? "#fbbf24" : "#60a5fa";
+        const sw = isSel ? 3.2 : 2;
+        const dash = isFb ? 'stroke-dasharray="6,4"' : "";
+        const marker = isFb ? "url(#arrow-feedback)" : "url(#arrow)";
+        const lbl = isFb
+          ? `<text x="${lx}" y="${ly}" text-anchor="middle" fill="#fde68a" font-size="10" font-weight="700" style="pointer-events:none;">↺ 피드백 ×${e.maxIterations || 2}</text>`
+          : "";
         return `
           <g>
-            <path class="edge-hit" data-eid="${esc(e.id)}" d="${d}" stroke="transparent" stroke-width="12" fill="none"></path>
-            <path class="edge-line" d="${d}" stroke="#60a5fa" stroke-width="2" fill="none" marker-end="url(#arrow)"></path>
+            <path class="edge-hit" data-eid="${esc(e.id)}" d="${d}" stroke="transparent" stroke-width="14" fill="none"></path>
+            <path class="edge-line" d="${d}" stroke="${stroke}" stroke-width="${sw}" ${dash} fill="none" marker-end="${marker}"></path>
+            ${lbl}
           </g>
         `;
       }).join("");
@@ -417,27 +500,37 @@
       svg.querySelectorAll("path.edge-hit[data-eid]").forEach(p => {
         p.addEventListener("click", ev => {
           ev.stopPropagation();
-          cur.edges = cur.edges.filter(e => e.id !== p.dataset.eid);
-          setStatus("연결 화살표를 삭제했습니다.");
+          selectedEdgeId = p.dataset.eid;
+          selectedNodeId = null;
+          setStatus("화살표를 선택했습니다. 하단 패널에서 타입·반복 횟수·조건을 편집하거나 삭제할 수 있습니다.");
           renderCanvas();
+          renderInspector();
         });
       });
 
       const layer = document.getElementById("nodesLayer");
       layer.innerHTML = (cur.nodes || []).map(n => {
         const meta = catalog.find(x => x.id === n.agent) || {};
-        const step = stepMap[n.id] ? `Step ${stepMap[n.id]}` : "Cycle";
+        const isOrch = (n.harness || meta.harness) === "orchestrator" || n.agent === "orchestrator-start" || n.agent === "orchestrator-end";
+        const step = isOrch
+          ? (n.agent === "orchestrator-start" ? "START" : (n.agent === "orchestrator-end" ? "END" : "ORCH"))
+          : (stepMap[n.id] ? `Step ${stepMap[n.id]}` : "Cycle");
         const w = getNodeW(n);
         const h = getNodeH(n);
+        const minC = Math.max(1, Number(n.minCount) || 1);
+        const maxC = Math.max(minC, Number(n.maxCount) || minC);
+        const countBadge = (!isOrch && (minC > 1 || maxC > 1))
+          ? `<span class="step-badge" style="margin-left:4px;background:rgba(16,185,129,0.2);color:#6ee7b7;border-color:rgba(16,185,129,0.45);" title="오케스트레이터 동적 할당 범위">×${minC === maxC ? minC : `${minC}~${maxC}`}</span>`
+          : "";
         return `
-          <div class="node ${n.id === selectedNodeId ? "selected" : ""} ${n.id === connectFromId ? "connecting-src" : ""}"
+          <div class="node ${isOrch ? "orchestrator" : ""} ${n.id === selectedNodeId ? "selected" : ""} ${n.id === connectFromId ? "connecting-src" : ""}"
                data-nid="${esc(n.id)}" style="left:${n.x || 40}px;top:${n.y || 40}px;width:${w}px;min-height:${h}px;">
             <div class="node-head">
-              <span class="step-badge">${step}</span>
-              <button class="conn-btn" data-conn="${esc(n.id)}">${connectFromId === n.id ? "취소" : "연결 →"}</button>
+              <div><span class="step-badge">${step}</span>${countBadge}</div>
+              <button class="conn-btn" data-conn="${esc(n.id)}">${connectFromId === n.id ? "취소" : (connectEdgeType === "feedback" ? "피드백 ↺" : "연결 →")}</button>
             </div>
             <div class="node-title">${esc(n.label || meta.label || n.agent)}</div>
-            <div class="node-sub">${esc(meta.harness || "")} · ${esc(meta.model || "")} · ${esc(n.effort || meta.effort || "medium")}${n.isolatedWorktree ? " · wt" : ""}</div>
+            <div class="node-sub">${esc(meta.harness || n.harness || "")} · ${esc(meta.model || n.model || "")} · ${esc(n.effort || meta.effort || "medium")}${n.isolatedWorktree ? " · wt" : ""}</div>
             <div class="resize-handle" data-resize="${esc(n.id)}" title="드래그하여 블록 크기 조절">↘</div>
           </div>
         `;
@@ -476,17 +569,30 @@
           ev.stopPropagation();
           const nid = el.dataset.nid;
           if (connectFromId && connectFromId !== nid) {
-            const exists = cur.edges.some(e => e.from === connectFromId && e.to === nid);
+            const exists = cur.edges.some(e => e.from === connectFromId && e.to === nid && (e.type || "handoff") === connectEdgeType);
             if (!exists) {
-              cur.edges.push({ id: "e" + Math.random().toString(36).slice(2, 6), from: connectFromId, to: nid });
-              setStatus("화살표로 연결했습니다.");
+              const newEdge = {
+                id: "e" + Math.random().toString(36).slice(2, 6),
+                from: connectFromId,
+                to: nid,
+                type: connectEdgeType,
+              };
+              if (connectEdgeType === "feedback") {
+                newEdge.maxIterations = 2;
+                newEdge.condition = "피드백/수정 사항이 있으면 재작업, 없으면 통과";
+                newEdge.resumeSession = true;
+              }
+              cur.edges.push(newEdge);
+              selectedEdgeId = newEdge.id;
+              selectedNodeId = null;
+              setStatus(connectEdgeType === "feedback" ? "피드백(루프) 화살표를 연결했습니다." : "작업전달 화살표를 연결했습니다.");
             }
             connectFromId = null;
-            selectedNodeId = nid;
             renderCanvas();
             renderInspector();
             return;
           }
+          selectedEdgeId = null;
           selectedNodeId = nid;
           const node = cur.nodes.find(n => n.id === nid);
           dragState = { nid, startX: ev.clientX, startY: ev.clientY, origX: node.x || 0, origY: node.y || 0 };
@@ -498,15 +604,106 @@
 
     function renderInspector() {
       const panel = document.getElementById("inspectorPanel");
+      if (selectedEdgeId) {
+        const edge = (cur.edges || []).find(x => x.id === selectedEdgeId);
+        if (edge) {
+          const fromNode = cur.nodes.find(x => x.id === edge.from);
+          const toNode = cur.nodes.find(x => x.id === edge.to);
+          const isFb = (edge.type || "handoff") === "feedback";
+          panel.innerHTML = `
+            <div class="inspector">
+              <div>
+                <div class="sec-title">화살표 연결 설정</div>
+                <div style="font-size:11px;margin-bottom:6px;color:var(--text-dim);">
+                  <b>${esc(fromNode?.label || edge.from)}</b> → <b>${esc(toNode?.label || edge.to)}</b>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+                  <span style="font-size:11px;color:var(--text-dim);">타입</span>
+                  <select id="edgeTypeSel" style="flex:1;">
+                    <option value="handoff" ${!isFb ? "selected" : ""}>작업전달 (handoff · 실선)</option>
+                    <option value="feedback" ${isFb ? "selected" : ""}>피드백 루프 (feedback · 점선)</option>
+                  </select>
+                </div>
+                ${isFb ? `
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span style="font-size:11px;color:var(--text-dim);">최대 반복</span>
+                  <input id="edgeMaxIter" type="number" min="1" max="10" value="${edge.maxIterations || 2}" style="width:64px;" />
+                  <span style="font-size:10px;color:var(--text-dim);">회 (기존 세션 이어쓰기)</span>
+                </div>` : ""}
+              </div>
+              <div>
+                <div class="sec-title">${isFb ? "피드백 발동 / 통과 조건 (Condition)" : "작업전달 설명"}</div>
+                ${isFb
+                  ? `<textarea id="edgeCond" rows="3" style="width:100%;resize:vertical;">${esc(edge.condition || "피드백/수정 사항이 있으면 재작업, 없으면 통과")}</textarea>`
+                  : `<div style="color:var(--text-dim);font-size:11px;padding-top:4px;">정방향 작업전달 엣지입니다. 선행 노드가 완료되면 결과물을 다음 노드로 전달합니다. 피드백 루프로 바꾸려면 왼쪽 타입을 변경하세요.</div>`
+                }
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
+                <button id="delEdgeBtn" class="danger">화살표 삭제</button>
+              </div>
+            </div>
+          `;
+          document.getElementById("edgeTypeSel").addEventListener("change", e => {
+            edge.type = e.target.value;
+            if (edge.type === "feedback") {
+              edge.maxIterations = edge.maxIterations || 2;
+              edge.condition = edge.condition || "피드백/수정 사항이 있으면 재작업, 없으면 통과";
+              edge.resumeSession = true;
+            } else {
+              delete edge.maxIterations;
+              delete edge.condition;
+              delete edge.resumeSession;
+            }
+            renderCanvas();
+            renderInspector();
+          });
+          if (isFb) {
+            document.getElementById("edgeMaxIter").addEventListener("change", e => {
+              edge.maxIterations = Math.max(1, Math.min(10, Number(e.target.value) || 2));
+              renderCanvas();
+            });
+            document.getElementById("edgeCond").addEventListener("input", e => {
+              edge.condition = e.target.value;
+            });
+          }
+          document.getElementById("delEdgeBtn").addEventListener("click", () => {
+            cur.edges = cur.edges.filter(x => x.id !== edge.id);
+            selectedEdgeId = null;
+            setStatus("연결 화살표를 삭제했습니다.");
+            renderCanvas();
+            renderInspector();
+          });
+          return;
+        }
+      }
       const n = cur.nodes.find(x => x.id === selectedNodeId);
       if (!n) {
-        panel.innerHTML = `<div style="color:var(--text-dim);">캔버스에서 블록을 클릭하면 역할 라벨, 크기, 작업 지시 프롬프트를 편집할 수 있습니다.</div>`;
+        panel.innerHTML = `<div style="color:var(--text-dim);">캔버스에서 블록이나 화살표를 클릭하면 상세 속성을 편집할 수 있습니다.</div>`;
         return;
       }
-      const curEff = n.effort || (catalog.find(x => x.id === n.agent)?.effort) || "medium";
+      const meta = catalog.find(x => x.id === n.agent) || {};
+      const isOrch = (n.harness || meta.harness) === "orchestrator" || n.agent === "orchestrator-start" || n.agent === "orchestrator-end";
+      const curEff = n.effort || meta.effort || "medium";
+      const minC = Math.max(1, Number(n.minCount) || 1);
+      const maxC = Math.max(minC, Number(n.maxCount) || minC);
       const effOpts = ["low", "medium", "high", "xhigh", "max"].map(e =>
         `<option value="${e}" ${curEff === e ? "selected" : ""}>${e}</option>`
       ).join("");
+      const scalingControls = isOrch ? "" : `
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+              <span style="font-size:11px;color:var(--text-dim);">할당 수</span>
+              <input id="nodeMinCount" type="number" min="1" max="10" value="${minC}" style="width:52px;" title="최소 에이전트 수" />
+              <span style="color:var(--text-dim);">~</span>
+              <input id="nodeMaxCount" type="number" min="1" max="10" value="${maxC}" style="width:52px;" title="최대 에이전트 수" />
+              <span style="font-size:10px;color:var(--text-dim);">${maxC > minC ? "(유동)" : "(고정)"}</span>
+            </div>
+      `;
+      const scalingHintBlock = isOrch ? "" : `
+            <div style="margin-top:6px;">
+              <div style="font-size:11px;color:var(--text-dim);margin-bottom:3px;">분할 기준 힌트 (유동 할당 시 오케스트레이터 참고)</div>
+              <input id="nodeScalingHint" value="${esc(n.scalingHint || "")}" placeholder="예: 변경 모듈별, 파일별, 리뷰 관점별(보안·성능·테스트)" style="width:100%;" />
+            </div>
+      `;
       panel.innerHTML = `
         <div class="inspector">
           <div>
@@ -516,6 +713,7 @@
               <span style="font-size:11px;color:var(--text-dim);">Effort</span>
               <select id="nodeEffort" style="flex:1;">${effOpts}</select>
             </div>
+            ${scalingControls}
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
               <span style="font-size:11px;color:var(--text-dim);">크기</span>
               <input id="nodeWInput" type="number" min="120" max="420" step="10" value="${getNodeW(n)}" style="width:62px;" title="너비(px)" />
@@ -530,6 +728,7 @@
           <div>
             <div class="sec-title">에이전트 작업 지시 템플릿 (Prompt)</div>
             <textarea id="nodePrompt" rows="4" style="width:100%;resize:vertical;">${esc(n.prompt || "")}</textarea>
+            ${scalingHintBlock}
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
             <button id="delNodeBtn" class="danger">블록 삭제</button>
@@ -538,6 +737,23 @@
       `;
       document.getElementById("nodeLabel").addEventListener("input", e => { n.label = e.target.value; renderCanvas(); });
       document.getElementById("nodeEffort").addEventListener("change", e => { n.effort = e.target.value; renderCanvas(); });
+      if (!isOrch) {
+        document.getElementById("nodeMinCount").addEventListener("change", e => {
+          const v = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1));
+          n.minCount = v;
+          if ((Number(n.maxCount) || 1) < v) n.maxCount = v;
+          renderCanvas();
+          renderInspector();
+        });
+        document.getElementById("nodeMaxCount").addEventListener("change", e => {
+          const v = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1));
+          n.maxCount = v;
+          if ((Number(n.minCount) || 1) > v) n.minCount = v;
+          renderCanvas();
+          renderInspector();
+        });
+        document.getElementById("nodeScalingHint").addEventListener("input", e => { n.scalingHint = e.target.value; });
+      }
       document.getElementById("nodeWInput").addEventListener("change", e => { n.w = Math.max(120, Number(e.target.value) || defaultNodeW); renderCanvas(); });
       document.getElementById("nodeHInput").addEventListener("change", e => { n.h = Math.max(58, Number(e.target.value) || DEFAULT_NODE_H); renderCanvas(); });
       document.getElementById("nodeWt").addEventListener("change", e => { n.isolatedWorktree = e.target.checked; renderCanvas(); });
@@ -557,7 +773,17 @@
       renderInspector();
     }
 
-    // Zoom & Block Size Toolbar Controls
+    // Edge Mode & Zoom & Block Size Toolbar Controls
+    document.getElementById("modeHandoffBtn").addEventListener("click", () => {
+      setConnectEdgeType("handoff");
+      setStatus("연결 모드: 작업전달(실선)");
+      renderCanvas();
+    });
+    document.getElementById("modeFeedbackBtn").addEventListener("click", () => {
+      setConnectEdgeType("feedback");
+      setStatus("연결 모드: 피드백 루프(점선)", true);
+      renderCanvas();
+    });
     document.getElementById("zoomInBtn").addEventListener("click", () => setZoom(zoom + 0.15));
     document.getElementById("zoomOutBtn").addEventListener("click", () => setZoom(zoom - 0.15));
     document.getElementById("zoomResetBtn").addEventListener("click", () => setZoom(1.0));
@@ -629,8 +855,8 @@
     });
 
     document.getElementById("newBtn").addEventListener("click", () => {
-      loadFlow({ name: "", description: "", nodes: [], edges: [] });
-      setStatus("새 플로우 템플릿을 작성 중입니다.");
+      loadFlow(createDefaultOrchestratorFlow());
+      setStatus("Orchestrator 시작/종료 블록이 포함된 새 플로우 템플릿을 작성 중입니다.");
     });
 
     document.getElementById("saveBtn").addEventListener("click", async () => {
@@ -670,7 +896,7 @@
       try {
         await postRpc("ui/message", {
           role: "user",
-          content: [{ type: "text", text: `"${name}" 플로우 템플릿을 조회(get_agent_flow)해서 이 흐름대로 작업을 진행해줘. 각 노드는 지정된 harness/subagent(antigravity 노드는 오케스트레이터가 직접 처리하지 말고 반드시 invoke_subagent(TypeName="self")로 병렬 실행)로 실행해줘.` }],
+          content: [{ type: "text", text: `"${name}" 플로우 템플릿을 조회(get_agent_flow)해서 이 흐름대로 작업을 진행해줘. harness="orchestrator" 노드는 오케스트레이터가 직접 수행하고, harness="antigravity" 노드는 반드시 invoke_subagent(TypeName="self")로 병렬 실행하며, feedbackLoops가 있으면 조건 미충족 시 기존 워커 세션을 이어서(claude_send/codex_send/send_message) 최대 maxIterations회까지 피드백 재작업을 수행해줘.` }],
         });
         setStatus(`채팅으로 '${name}' 실행 요청을 보냈습니다.`);
       } catch (e) {}

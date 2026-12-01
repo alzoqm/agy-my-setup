@@ -165,6 +165,78 @@
       border: 1px dashed var(--border);
       border-radius: 8px;
     }
+    .count-tag {
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 10px;
+      color: var(--text-dim);
+    }
+    .intervene-box {
+      border: 1px solid var(--border);
+      background: var(--bg-muted);
+      border-radius: 8px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .intervene-box textarea {
+      width: 100%;
+      min-height: 58px;
+      resize: vertical;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-family: var(--font);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .intervene-box textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    button.primary {
+      background: var(--accent);
+      color: #0b1020;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    .history-item {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+    .history-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .history-body {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
   </style>
 </head>
 <body>
@@ -197,6 +269,23 @@
     let logLines = null;
     let diffResult = null;
     let hostCaps = {};
+    const draftPrompts = new Map();
+    const expandedHistory = new Set();
+    let interveneBusy = false;
+    let interveneStatus = "";
+
+    function fmtTime(ts) {
+      if (!ts) return "-";
+      try {
+        return new Date(Number(ts) * 1000).toLocaleTimeString("ko-KR", { hour12: false });
+      } catch (e) {
+        return "-";
+      }
+    }
+
+    function agentKeyOf(s) {
+      return s.agentKey || `${s.harness}:${s.jobId}`;
+    }
 
     function postRpc(method, params) {
       const id = rpcId++;
@@ -241,7 +330,15 @@
       if ([...convSel.options].some(o => o.value === convFilter)) convSel.value = convFilter;
       else convFilter = "all";
 
-      const allRaw = currentData.sessions || [];
+      const prevInput = document.getElementById("interveneInput");
+      const hadFocus = document.activeElement === prevInput;
+      const selStart = prevInput ? prevInput.selectionStart : null;
+      const selEnd = prevInput ? prevInput.selectionEnd : null;
+      if (prevInput && selectedKey) {
+        draftPrompts.set(selectedKey, prevInput.value);
+      }
+
+      const allRaw = currentData.agents || currentData.sessions || [];
       const all = convFilter === "all" ? allRaw : allRaw.filter(s => s.callerConversationId === convFilter);
 
       const c = {
@@ -282,15 +379,17 @@
         return;
       }
 
-      if (!list.find(s => `${s.harness}:${s.jobId}` === selectedKey)) {
-        selectedKey = `${list[0].harness}:${list[0].jobId}`;
+      if (!list.find(s => agentKeyOf(s) === selectedKey)) {
+        selectedKey = agentKeyOf(list[0]);
         logLines = null;
         diffResult = null;
+        interveneStatus = "";
       }
 
-      const sel = list.find(s => `${s.harness}:${s.jobId}` === selectedKey) || list[0];
+      const sel = list.find(s => agentKeyOf(s) === selectedKey) || list[0];
       const listHtml = list.map(s => {
-        const key = `${s.harness}:${s.jobId}`;
+        const key = agentKeyOf(s);
+        const hCount = s.historyCount || (s.history ? s.history.length : 1);
         return `
           <button class="item ${key === selectedKey ? "selected" : ""}" data-key="${esc(key)}">
             <div class="row">
@@ -300,13 +399,47 @@
             <div class="truncate" style="margin-top:3px;">${esc(s.task || "(작업 설명 없음)")}</div>
             <div class="row dim mono" style="font-size:10px;margin-top:3px;">
               <span class="truncate">대화: ${esc(s.callerConversationTitle || "unknown")}</span>
-              <span>${esc(s.elapsedSec)}s</span>
+              <span>${hCount > 1 ? `<span class="count-tag">이력 ${hCount}건</span> ` : ""}${esc(s.elapsedSec)}s</span>
             </div>
             <div class="row dim mono" style="font-size:10px;margin-top:2px;">
               <span>${esc(s.model)}${s.effort ? ` (${esc(s.effort)})` : ""}</span>
               <span>${s.worktreeBranch ? `<span class="branch-tag">${esc(s.worktreeBranch)}</span>` : esc(s.callerConversationId ? s.callerConversationId.slice(0, 8) : "-")}</span>
             </div>
           </button>
+        `;
+      }).join("");
+
+      const isActive = ["working", "starting"].includes(sel.state);
+      const primaryInterveneLabel = isActive ? "중단 후 즉시 이어서 실행" : "프롬프트로 이어서 실행";
+      const draftText = draftPrompts.get(selectedKey) ?? "";
+      const historyItems = Array.isArray(sel.history) && sel.history.length ? sel.history : [sel];
+      const historyHtml = historyItems.map((h, idx) => {
+        const isOpen = expandedHistory.has(h.jobId);
+        return `
+          <div class="history-item">
+            <div class="history-head" data-hjob="${esc(h.jobId)}">
+              <div class="truncate" style="flex:1;">
+                <span class="mono dim">#${idx + 1} ${esc(fmtTime(h.startedAt || h.updatedAt))}</span>
+                <span class="badge b-${esc(h.state)}">${esc(h.state)}</span>
+                <span>${esc(h.task || "(작업 설명 없음)")}</span>
+              </div>
+              <span class="mono dim" style="font-size:10px;">${esc(h.elapsedSec ?? "-")}s ${isOpen ? "▾" : "▸"}</span>
+            </div>
+            ${isOpen ? `
+              <div class="history-body">
+                <div class="mono dim" style="font-size:10px;">jobId: ${esc(h.jobId)} · ${esc(h.explain || "-")}</div>
+                <div class="sec-lbl">입력 프롬프트</div>
+                <pre>${esc(h.task || "(없음)")}</pre>
+                <div class="sec-lbl">응답 요약</div>
+                <pre>${esc(h.lastMessage || "(출력 없음)")}</pre>
+                <div class="row" style="font-size:10px;">
+                  <span class="dim">변경: <span class="mono">${esc(fmtFiles(h.changedFiles))}</span></span>
+                  ${h.logPath ? `<button class="hist-log-btn" data-hjob="${esc(h.jobId)}">이 작업 로그</button>` : ""}
+                </div>
+                ${h.errors && h.errors.length ? `<pre style="color:var(--err);">${esc(h.errors.join("\n"))}</pre>` : ""}
+              </div>
+            ` : ""}
+          </div>
         `;
       }).join("");
 
@@ -325,6 +458,17 @@
             <div>${esc(sel.task)}</div>
           </div>
           ${sel.state === "blocked" ? `<div class="warn-box"><strong>[BLOCKED]</strong> ${esc(sel.blockReason || "승인 또는 사용자 입력 대기 중 · send 가드 활성화됨")}</div>` : ""}
+          <div class="intervene-box">
+            <div class="row">
+              <span class="sec-lbl" style="margin:0;">프롬프트로 개입 / 이어서 지시 (Ctrl/Cmd+Enter)</span>
+              ${interveneStatus ? `<span class="mono dim" style="font-size:10px;">${esc(interveneStatus)}</span>` : ""}
+            </div>
+            <textarea id="interveneInput" placeholder="${isActive ? "실행 중인 작업을 중단하고 바로 이어서 지시할 프롬프트를 입력하세요..." : "이전 세션 맥락을 이어서 전달할 후속 프롬프트를 입력하세요..."}"></textarea>
+            <div class="row" style="justify-content:flex-end;gap:6px;flex-wrap:wrap;">
+              ${hostCaps?.message ? `<button id="interveneRelayBtn" ${interveneBusy ? "disabled" : ""}>채팅창으로 전달</button>` : ""}
+              <button id="interveneResumeBtn" class="primary" ${interveneBusy ? "disabled" : ""}>${primaryInterveneLabel}</button>
+            </div>
+          </div>
           <div>
             <div class="sec-lbl">작업 경로 &amp; 상태 판정 근거 (explain)</div>
             <div class="mono dim" style="font-size:11px;">cwd: ${esc(sel.cwd)} ${sel.worktreeBranch ? `<span class="branch-tag">${esc(sel.worktreeBranch)}${sel.worktreePath ? " · isolated" : ""}</span>` : ""}</div>
@@ -359,19 +503,124 @@
             </div>
           ` : ""}
           ${logLines !== null ? `<div><div class="sec-lbl">JSONL 로그 꼬리 (${logLines.length}줄)</div><pre>${esc(logLines.join("\n") || "(비어 있음)")}</pre></div>` : ""}
+          <div>
+            <div class="sec-lbl">최근 작업 이력 (${historyItems.length} / 최대 10건)</div>
+            <div class="history-list">${historyHtml}</div>
+          </div>
         </div>
       `;
 
       content.innerHTML = `<div class="layout"><div class="list">${listHtml}</div><div>${detailHtml}</div></div>`;
+
+      const inp = document.getElementById("interveneInput");
+      if (inp) {
+        inp.value = draftText;
+        if (hadFocus) {
+          inp.focus();
+          if (selStart !== null && selEnd !== null) {
+            try { inp.setSelectionRange(selStart, selEnd); } catch (e) {}
+          }
+        }
+        inp.addEventListener("input", () => {
+          draftPrompts.set(selectedKey, inp.value);
+        });
+        inp.addEventListener("keydown", (ev) => {
+          if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+            ev.preventDefault();
+            document.getElementById("interveneResumeBtn")?.click();
+          }
+        });
+      }
 
       content.querySelectorAll(".item").forEach(btn => {
         btn.addEventListener("click", () => {
           selectedKey = btn.dataset.key;
           logLines = null;
           diffResult = null;
+          interveneStatus = "";
           render();
         });
       });
+
+      content.querySelectorAll(".history-head").forEach(hd => {
+        hd.addEventListener("click", () => {
+          const jid = hd.dataset.hjob;
+          if (!jid) return;
+          if (expandedHistory.has(jid)) expandedHistory.delete(jid);
+          else expandedHistory.add(jid);
+          render();
+        });
+      });
+
+      content.querySelectorAll(".hist-log-btn").forEach(btn => {
+        btn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          const jid = btn.dataset.hjob;
+          try {
+            const res = await postRpc("tools/call", {
+              name: "read_agent_log",
+              arguments: { harness: sel.harness, jobId: jid, maxLines: 60 },
+            });
+            logLines = res?.structuredContent?.lines || [];
+            render();
+          } catch (e) {}
+        });
+      });
+
+      const resumeBtn = document.getElementById("interveneResumeBtn");
+      if (resumeBtn) {
+        resumeBtn.addEventListener("click", async () => {
+          const text = (document.getElementById("interveneInput")?.value || "").trim();
+          if (!text || interveneBusy) return;
+          interveneBusy = true;
+          interveneStatus = isActive ? "중단 후 재개 중..." : "전송 중...";
+          render();
+          try {
+            const res = await postRpc("tools/call", {
+              name: "intervene_agent_job",
+              arguments: {
+                harness: sel.harness,
+                jobId: sel.jobId,
+                prompt: text,
+                mode: isActive ? "interrupt_resume" : "resume",
+              },
+            });
+            draftPrompts.delete(selectedKey);
+            interveneStatus = "전달 완료";
+            if (res?.structuredContent) {
+              currentData = res.structuredContent;
+            }
+          } catch (e) {
+            interveneStatus = `실패: ${e?.message || "오류"}`;
+          } finally {
+            interveneBusy = false;
+            render();
+          }
+        });
+      }
+
+      const relayBtn = document.getElementById("interveneRelayBtn");
+      if (relayBtn) {
+        relayBtn.addEventListener("click", async () => {
+          const text = (document.getElementById("interveneInput")?.value || "").trim();
+          if (!text || interveneBusy) return;
+          try {
+            await postRpc("ui/message", {
+              role: "user",
+              content: [{
+                type: "text",
+                text: `[Agent Monitor 개입] ${sel.harness} (${sel.jobId}, session: ${sel.sessionId || "-"}, 경로: ${sel.cwd})에게 다음 지시를 전달/조율해줘:\n${text}`,
+              }],
+            });
+            draftPrompts.delete(selectedKey);
+            interveneStatus = "채팅창 전달 완료";
+            render();
+          } catch (e) {
+            interveneStatus = `전달 실패: ${e?.message || "오류"}`;
+            render();
+          }
+        });
+      }
 
       const cancelBtn = document.getElementById("cancelJobBtn");
       if (cancelBtn) {
